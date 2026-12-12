@@ -1,0 +1,118 @@
+# High-Throughput LIB (LFP Cathode) Electrolyte Discovery Campaign
+# Combinatorial carbonate/fluorinated solvent + Li-salt + additive screening
+name: "lib_lfp_electrolyte_screening"
+chemistry_family: "LIB_LFP"
+description: "High-throughput screening of LiPF6/LiFSI carbonate and fluorinated electrolytes for Graphite||LFP CR2032 coin cells."
+
+cell_architecture:
+  format: "CR2032"
+  cathode: "LFP_14mm"
+  anode: "Graphite_15mm"
+  separator: "Celgard_2325_19mm"
+  electrolyte_volume_ul: 80.0
+  split_dose_ratio: [0.5, 0.5]    # 40 uL under separator, 40 uL over separator
+  replicates_per_formulation: 2
+
+stock_solutions:
+  - id: "LiPF6_2.5M_EC_EMC"
+    chemistry: "Li"
+    salt: "LiPF6"
+    salt_molarity_M: 2.5
+    solvent_fractions: {EC: 0.5, EMC: 0.5}
+    viscosity_cP: 11.5
+    volatility_ul_per_hr: 12.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "LiFSI_3.0M_EMC"
+    chemistry: "Li"
+    salt: "LiFSI"
+    salt_molarity_M: 3.0
+    solvent_fractions: {EMC: 1.0}
+    viscosity_cP: 14.0
+    volatility_ul_per_hr: 18.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "LiTFSI_2.0M_EC_DMC"
+    chemistry: "Li"
+    salt: "LiTFSI"
+    salt_molarity_M: 2.0
+    solvent_fractions: {EC: 0.3, DMC: 0.7}
+    viscosity_cP: 9.0
+    volatility_ul_per_hr: 22.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "Pure_EC_EMC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {EC: 0.5, EMC: 0.5}
+    viscosity_cP: 2.1
+    volatility_ul_per_hr: 15.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1200.0
+
+  - id: "Pure_EMC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {EMC: 1.0}
+    viscosity_cP: 0.65
+    volatility_ul_per_hr: 24.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1200.0
+
+  - id: "Pure_DMC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {DMC: 1.0}
+    viscosity_cP: 0.6
+    volatility_ul_per_hr: 35.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1200.0
+
+  - id: "Additive_FEC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {FEC: 1.0}
+    viscosity_cP: 4.1
+    volatility_ul_per_hr: 8.0
+    initial_volume_ul: 10000.0
+    dead_volume_ul: 800.0
+
+  - id: "Additive_VC_10pct_EMC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {VC: 0.10, EMC: 0.90}
+    viscosity_cP: 1.8
+    volatility_ul_per_hr: 16.0
+    initial_volume_ul: 10000.0
+    dead_volume_ul: 800.0
+
+# 18 target formulations x 2 replicates = 36 coin cells (includes 1 intentionally infeasible high-molarity stress case)
+formulation_grid:
+  batch_mix_volume_ul: 600.0
+  targets:
+    - {name: "LFP-01", salt_M: {LiPF6: 1.0}, solvent_ratios: {EC: 0.5, EMC: 0.5}}
+    - {name: "LFP-02", salt_M: {LiPF6: 1.2}, solvent_ratios: {EC: 0.5, EMC: 0.5}}
+    - {name: "LFP-03", salt_M: {LiPF6: 1.0}, solvent_ratios: {EC: 0.35, EMC: 0.35, DMC: 0.30}}
+    - {name: "LFP-04", salt_M: {LiPF6: 1.0}, solvent_ratios: {EC: 0.45, EMC: 0.45, FEC: 0.10}}
+    - {name: "LFP-05", salt_M: {LiPF6: 1.2}, solvent_ratios: {EC: 0.40, EMC: 0.40, DMC: 0.15, FEC: 0.05}}
+    - {name: "LFP-06", salt_M: {LiPF6: 1.0}, solvent_ratios: {EC: 0.35, EMC: 0.53, VC: 0.02, DMC: 0.10}}
+    - {name: "LFP-07", salt_M: {LiFSI: 1.0}, solvent_ratios: {EMC: 0.70, DMC: 0.30}}
+    - {name: "LFP-08", salt_M: {LiFSI: 1.5}, solvent_ratios: {EMC: 0.75, FEC: 0.05, DMC: 0.20}}
+    - {name: "LFP-09", salt_M: {LiFSI: 2.0}, solvent_ratios: {EMC: 0.85, FEC: 0.10, DMC: 0.05}}
+    - {name: "LFP-10", salt_M: {LiPF6: 0.6, LiFSI: 0.6}, solvent_ratios: {EC: 0.30, EMC: 0.60, FEC: 0.10}}
+    - {name: "LFP-11", salt_M: {LiPF6: 0.8, LiFSI: 0.4}, solvent_ratios: {EC: 0.35, EMC: 0.55, DMC: 0.10}}
+    - {name: "LFP-12", salt_M: {LiPF6: 0.5, LiFSI: 1.0}, solvent_ratios: {EC: 0.25, EMC: 0.65, FEC: 0.10}}
+    - {name: "LFP-13", salt_M: {LiTFSI: 1.0}, solvent_ratios: {EC: 0.25, EMC: 0.25, DMC: 0.50}}
+    - {name: "LFP-14", salt_M: {LiTFSI: 0.6, LiFSI: 0.6}, solvent_ratios: {EC: 0.15, EMC: 0.45, DMC: 0.35, FEC: 0.05}}
+    - {name: "LFP-15", salt_M: {LiPF6: 0.7, LiTFSI: 0.5}, solvent_ratios: {EC: 0.35, EMC: 0.35, DMC: 0.25, FEC: 0.05}}
+    - {name: "LFP-16", salt_M: {LiPF6: 1.0}, solvent_ratios: {EC: 0.40, EMC: 0.58, VC: 0.02}}
+    - {name: "LFP-17", salt_M: {LiPF6: 0.5, LiFSI: 0.8}, solvent_ratios: {EC: 0.20, EMC: 0.65, DMC: 0.10, FEC: 0.05}}
+    - {name: "LFP-18-INFEASIBLE", salt_M: {LiPF6: 2.8}, solvent_ratios: {EC: 0.5, EMC: 0.5}}

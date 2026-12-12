@@ -1,0 +1,116 @@
+# High-Throughput Sodium Metal Battery (SMB) Electrolyte Discovery Campaign
+# Combinatorial glyme/ether + carbonate + Na-salt screening (Na||Cathode / Na||Cu)
+name: "smb_na_metal_electrolyte_screening"
+chemistry_family: "SMB_NA_METAL"
+description: "High-throughput screening of NaPF6/NaFSI/NaOTf glyme and fluorinated electrolytes for Sodium Metal CR2032 coin cells."
+
+cell_architecture:
+  format: "CR2032"
+  cathode: "NVP_or_Cu_14mm"
+  anode: "Na_Metal_Foil_15mm"
+  separator: "GlassFiber_GF_D_19mm"
+  electrolyte_volume_ul: 100.0     # glass-fiber separators absorb more electrolyte
+  split_dose_ratio: [0.5, 0.5]
+  replicates_per_formulation: 2
+
+stock_solutions:
+  - id: "NaPF6_2.0M_Diglyme"
+    chemistry: "Na"
+    salt: "NaPF6"
+    salt_molarity_M: 2.0
+    solvent_fractions: {Diglyme: 1.0}
+    viscosity_cP: 13.5
+    volatility_ul_per_hr: 6.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "NaFSI_2.5M_DME"
+    chemistry: "Na"
+    salt: "NaFSI"
+    salt_molarity_M: 2.5
+    solvent_fractions: {DME: 1.0}
+    viscosity_cP: 16.0
+    volatility_ul_per_hr: 42.0     # DME is highly volatile inside a circulating Ar glovebox!
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "NaOTf_2.0M_Diglyme"
+    chemistry: "Na"
+    salt: "NaOTf"
+    salt_molarity_M: 2.0
+    solvent_fractions: {Diglyme: 1.0}
+    viscosity_cP: 12.0
+    volatility_ul_per_hr: 6.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "NaClO4_1.5M_EC_PC"
+    chemistry: "Na"
+    salt: "NaClO4"
+    salt_molarity_M: 1.5
+    solvent_fractions: {EC: 0.5, PC: 0.5}
+    viscosity_cP: 10.5
+    volatility_ul_per_hr: 4.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1500.0
+
+  - id: "Pure_Diglyme"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {Diglyme: 1.0}
+    viscosity_cP: 1.1
+    volatility_ul_per_hr: 8.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1200.0
+
+  - id: "Pure_DME"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {DME: 1.0}
+    viscosity_cP: 0.46
+    volatility_ul_per_hr: 55.0
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1200.0
+
+  - id: "Pure_EC_PC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {EC: 0.5, PC: 0.5}
+    viscosity_cP: 2.5
+    volatility_ul_per_hr: 4.5
+    initial_volume_ul: 20000.0
+    dead_volume_ul: 1200.0
+
+  - id: "Additive_FEC"
+    chemistry: "neutral"
+    salt: null
+    salt_molarity_M: 0.0
+    solvent_fractions: {FEC: 1.0}
+    viscosity_cP: 4.1
+    volatility_ul_per_hr: 8.0
+    initial_volume_ul: 10000.0
+    dead_volume_ul: 800.0
+
+formulation_grid:
+  batch_mix_volume_ul: 650.0
+  targets:
+    - {name: "NA-01", salt_M: {NaPF6: 1.0}, solvent_ratios: {Diglyme: 1.0}}
+    - {name: "NA-02", salt_M: {NaPF6: 1.0}, solvent_ratios: {Diglyme: 0.70, DME: 0.30}}
+    - {name: "NA-03", salt_M: {NaPF6: 1.2}, solvent_ratios: {Diglyme: 0.90, FEC: 0.10}}
+    - {name: "NA-04", salt_M: {NaPF6: 0.8}, solvent_ratios: {Diglyme: 0.50, DME: 0.45, FEC: 0.05}}
+    - {name: "NA-05", salt_M: {NaFSI: 1.0}, solvent_ratios: {DME: 1.0}}
+    - {name: "NA-06", salt_M: {NaFSI: 1.5}, solvent_ratios: {DME: 0.70, Diglyme: 0.30}}
+    - {name: "NA-07", salt_M: {NaFSI: 2.0}, solvent_ratios: {DME: 0.90, FEC: 0.10}}
+    - {name: "NA-08", salt_M: {NaOTf: 1.0}, solvent_ratios: {Diglyme: 1.0}}
+    - {name: "NA-09", salt_M: {NaOTf: 1.0}, solvent_ratios: {Diglyme: 0.65, DME: 0.30, FEC: 0.05}}
+    - {name: "NA-10", salt_M: {NaPF6: 0.5, NaFSI: 0.5}, solvent_ratios: {Diglyme: 0.50, DME: 0.50}}
+    - {name: "NA-11", salt_M: {NaPF6: 0.6, NaFSI: 0.8}, solvent_ratios: {Diglyme: 0.45, DME: 0.50, FEC: 0.05}}
+    - {name: "NA-12", salt_M: {NaOTf: 0.5, NaFSI: 0.75}, solvent_ratios: {Diglyme: 0.55, DME: 0.40, FEC: 0.05}}
+    - {name: "NA-13", salt_M: {NaClO4: 1.0}, solvent_ratios: {EC: 0.475, PC: 0.475, FEC: 0.05}}
+    - {name: "NA-14", salt_M: {NaClO4: 0.8}, solvent_ratios: {EC: 0.45, PC: 0.45, FEC: 0.10}}
+    - {name: "NA-15", salt_M: {NaPF6: 0.5, NaClO4: 0.5}, solvent_ratios: {Diglyme: 0.40, EC: 0.275, PC: 0.275, FEC: 0.05}}
+    - {name: "NA-16", salt_M: {NaFSI: 1.2, NaOTf: 0.4}, solvent_ratios: {DME: 0.65, Diglyme: 0.35}}
+    - {name: "NA-17-INFEASIBLE", salt_M: {NaPF6: 1.8}, solvent_ratios: {Diglyme: 0.40, DME: 0.60}}

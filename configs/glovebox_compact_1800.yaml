@@ -1,0 +1,166 @@
+# Compact 3-Glove Argon Glovebox Stress-Test Layout (1800 x 780 x 900 mm)
+# Used by the 3D Layout Validator to demonstrate collision / wall-clearance failures
+# if a user attempts to squeeze the ODACell v2 hardware into a standard compact box.
+
+name: "compact_1800x780_stress_test"
+description: "Tight 1800x780 mm Argon glovebox layout demonstrating spatial constraints and reach/collision trade-offs."
+
+glovebox:
+  atmosphere: "Ar"
+  o2_ppm_max: 0.5
+  h2o_ppm_max: 0.5
+  width_mm: 1800.0
+  depth_mm: 780.0
+  height_mm: 900.0
+  wall_clearance_mm: 25.0
+  antechamber_side: "right"
+  antechamber_purge_min: 25.0
+
+liquid_handler:
+  model: "Opentrons_OT2"
+  origin_mm: [35.0, 175.0, 0.0]
+  size_mm: [630.0, 570.0, 660.0]
+  right_panel_removed: true
+  deck_z_mm: 120.0
+  pipette_single_ul_range: [20.0, 300.0]
+  pipette_speed_mm_s: 180.0
+  aspirate_dispense_s: 2.2
+  tip_pickup_drop_s: 3.5
+  mixing_cycles: 5
+  tips_per_rack: 96
+  li_tip_racks: 2
+  na_tip_racks: 2
+  mixing_wells_li: 24
+  mixing_wells_na: 24
+
+robots:
+  stacker_arm:
+    model: "Dobot_MG400"
+    role: "stacker"
+    base_center_mm: [860.0, 390.0, 0.0]
+    base_yaw_deg: -35.0
+    riser_height_mm: 60.0
+    base_footprint_mm: [190.0, 190.0]
+    end_effector: "dual_vacuum_ptfe_tweezer"
+    end_effector_length_mm: 85.0
+    min_reach_mm: 135.0
+    max_reach_mm: 435.0
+    max_joint_speed_deg_s: 180.0
+    home_joints_deg: [0.0, 15.0, 20.0, 0.0]
+
+  crimper_arm:
+    model: "Dobot_MG400"
+    role: "crimper_transfer"
+    base_center_mm: [1340.0, 390.0, 0.0]
+    base_yaw_deg: -55.0
+    riser_height_mm: 60.0
+    base_footprint_mm: [190.0, 190.0]
+    end_effector: "parallel_electric_gripper"
+    end_effector_length_mm: 85.0
+    min_reach_mm: 135.0
+    max_reach_mm: 435.0
+    max_joint_speed_deg_s: 180.0
+    home_joints_deg: [180.0, 15.0, 20.0, 0.0]
+
+crimper:
+  model: "MTI_MSK_160E"
+  base_center_mm: [1520.0, 680.0, 0.0]
+  size_mm: [220.0, 130.0, 430.0]
+  die_position_mm: [1520.0, 640.0, 155.0]
+  crimp_cycle_s: 18.0
+  die_cleaning_s: 45.0
+
+vision_camera:
+  model: "OpenCV_Overhead_5MP"
+  position_mm: [1100.0, 360.0, 410.0]
+  target_mm: [1100.0, 360.0, 95.0]
+  inspection_time_s: 1.8
+
+stations:
+  ot2_dosing_nest:
+    position_mm: [575.0, 285.0, 125.0]
+    size_mm: [110.0, 80.0, 25.0]
+    assigned_robot: "stacker_arm"
+    approach_offset_z_mm: 55.0
+    station_type: "handoff"
+    capacity: 1
+
+  assembly_vision_jig:
+    position_mm: [1100.0, 360.0, 95.0]
+    size_mm: [120.0, 100.0, 30.0]
+    assigned_robot: "shared"
+    approach_offset_z_mm: 55.0
+    station_type: "assembly"
+    capacity: 1
+
+  tray_cases_cathodes:
+    position_mm: [860.0, 675.0, 55.0]
+    size_mm: [180.0, 120.0, 30.0]
+    assigned_robot: "stacker_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "consumable_tray"
+    capacity: 48
+
+  tray_separators:
+    position_mm: [1085.0, 665.0, 55.0]
+    size_mm: [150.0, 110.0, 30.0]
+    assigned_robot: "stacker_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "consumable_tray"
+    capacity: 64
+
+  tray_anodes_na_li:
+    position_mm: [770.0, 115.0, 55.0]
+    size_mm: [170.0, 115.0, 30.0]
+    assigned_robot: "stacker_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "consumable_tray"
+    capacity: 48
+
+  tray_spacers_springs_caps:
+    position_mm: [1005.0, 115.0, 55.0]
+    size_mm: [180.0, 115.0, 30.0]
+    assigned_robot: "stacker_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "consumable_tray"
+    capacity: 48
+
+  reject_chute_pre_crimp:
+    position_mm: [1145.0, 130.0, 70.0]
+    size_mm: [70.0, 70.0, 60.0]
+    assigned_robot: "stacker_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "waste"
+    capacity: 100
+
+  crimper_die:
+    position_mm: [1520.0, 640.0, 155.0]
+    size_mm: [50.0, 50.0, 30.0]
+    assigned_robot: "crimper_arm"
+    approach_offset_z_mm: 45.0
+    station_type: "crimper"
+    capacity: 1
+
+  ocv_triage_station:
+    position_mm: [1340.0, 120.0, 80.0]
+    size_mm: [100.0, 90.0, 50.0]
+    assigned_robot: "crimper_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "qc"
+    capacity: 1
+
+  output_tray_finished:
+    position_mm: [1685.0, 340.0, 55.0]
+    size_mm: [200.0, 150.0, 30.0]
+    assigned_robot: "crimper_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "output"
+    capacity: 48
+
+  reject_bin_post_crimp:
+    position_mm: [1645.0, 130.0, 65.0]
+    size_mm: [80.0, 80.0, 60.0]
+    assigned_robot: "crimper_arm"
+    approach_offset_z_mm: 50.0
+    station_type: "waste"
+    capacity: 100

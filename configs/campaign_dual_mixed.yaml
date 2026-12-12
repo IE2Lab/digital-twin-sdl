@@ -1,0 +1,11 @@
+# Dual-Chemistry Mixed Campaign (LIB LFP + Sodium Metal)
+# Tests strict Li <-> Na cross-contamination isolation and changeover overhead
+name: "dual_chemistry_lfp_and_smb"
+chemistry_family: "DUAL_MIXED"
+description: "Alternating LIB (LFP) and Sodium Metal (SMB) sub-batches exercising segregated tips/vials and crimper/end-effector changeover protocols."
+
+sub_campaigns:
+  - config_file: "campaign_lfp_lib.yaml"
+    max_formulations: 8
+  - config_file: "campaign_smb_na.yaml"
+    max_formulations: 8
