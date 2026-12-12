@@ -23,8 +23,14 @@ A coupled **Layer 1 (SimPy Workflow & Throughput)** + **Layer 3 (MuJoCo 3D Glove
 # Run a single SimPy campaign coupled to MuJoCo kinematic transit times
 .venv/bin/python -m odacell_twin run-workflow --campaign configs/campaign_smb_na.yaml
 
-# Launch interactive 3D MuJoCo glovebox viewer (requires local display)
-.venv/bin/python -m odacell_twin viewer --layout configs/glovebox_layout.yaml
+# Launch LIVE interactive 3D workflow animation in MuJoCo (use mjpython on macOS!)
+.venv/bin/mjpython -m odacell_twin animate --campaign configs/campaign_dual_mixed.yaml --speed 5
+
+# Export an animated 3D GIF/MP4 of the robotic platform fabricating coin cells (with telemetry HUD)
+.venv/bin/python -m odacell_twin animate --campaign configs/campaign_dual_mixed.yaml --export outputs/odacell_animation.gif --speed 15 --duration-s 220
+
+# Launch static interactive 3D MuJoCo glovebox inspector
+.venv/bin/mjpython -m odacell_twin viewer --layout configs/glovebox_layout.yaml
 
 # Run unit & integration test suite
 .venv/bin/pytest -v

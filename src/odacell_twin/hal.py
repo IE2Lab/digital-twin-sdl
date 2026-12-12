@@ -18,7 +18,7 @@ from odacell_twin.models import LayoutConfig
 
 @dataclass
 class ActivitySpan:
-    """Single logged execution interval for Gantt/utilization analysis."""
+    """Single logged execution interval for Gantt/utilization analysis and 3D animation."""
 
     resource: str
     task: str
@@ -26,6 +26,9 @@ class ActivitySpan:
     start_s: float
     end_s: float
     chemistry: str = ""
+    from_pose: str | None = None
+    pick_station: str | None = None
+    place_station: str | None = None
 
     @property
     def duration_s(self) -> float:
@@ -100,6 +103,9 @@ class SimulatedDeviceClock:
         end_s: float,
         cell_id: str | None = None,
         chemistry: str = "",
+        from_pose: str | None = None,
+        pick_station: str | None = None,
+        place_station: str | None = None,
     ) -> None:
         self.spans.append(
             ActivitySpan(
@@ -109,6 +115,9 @@ class SimulatedDeviceClock:
                 start_s=start_s,
                 end_s=end_s,
                 chemistry=chemistry,
+                from_pose=from_pose,
+                pick_station=pick_station,
+                place_station=place_station,
             )
         )
 
@@ -131,7 +140,17 @@ class SimulatedDeviceClock:
         total = t_to_pick + pick_dwell_s + t_to_place + place_dwell_s
         yield self.env.timeout(total)
         self.robot_pose[robot_name] = place_station
-        self.log_span(robot_name, task, t0, self.env.now, cell_id=cell_id, chemistry=chemistry)
+        self.log_span(
+            robot_name,
+            task,
+            t0,
+            self.env.now,
+            cell_id=cell_id,
+            chemistry=chemistry,
+            from_pose=cur,
+            pick_station=pick_station,
+            place_station=place_station,
+        )
 
     def ot2_formulate_batch(
         self,

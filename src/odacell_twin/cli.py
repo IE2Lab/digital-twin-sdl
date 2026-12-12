@@ -9,6 +9,7 @@ from pathlib import Path
 import mujoco
 import mujoco.viewer
 
+from odacell_twin.animator import export_animation, prepare_animator, run_live_animation
 from odacell_twin.layout_validator import render_layout_views, validate_layout_and_kinematics
 from odacell_twin.models import LayoutConfig
 from odacell_twin.mujoco_scene import compile_mujoco_model
@@ -124,6 +125,33 @@ def cmd_viewer(args: argparse.Namespace) -> None:
     mujoco.viewer.launch(model, data)
 
 
+def cmd_animate(args: argparse.Namespace) -> None:
+    animator = prepare_animator(
+        layout_path=args.layout,
+        campaign_path=args.campaign,
+        seed=args.seed,
+    )
+    if args.export:
+        out_path = export_animation(
+            animator=animator,
+            output_path=args.export,
+            speed_x=args.speed,
+            fps=args.fps,
+            start_s=args.start_s,
+            duration_s=args.duration_s if args.duration_s is not None else 180.0,
+            camera=args.camera,
+        )
+        print(f"Exported animated 3D workflow -> {out_path}")
+    else:
+        run_live_animation(
+            animator=animator,
+            speed_x=args.speed,
+            start_s=args.start_s,
+            duration_s=args.duration_s,
+            loop=args.loop,
+        )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="odacell-twin",
@@ -150,9 +178,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_all.add_argument("--seed", type=int, default=42)
     p_all.set_defaults(func=cmd_run_all)
 
-    p_view = sub.add_parser("viewer", help="Open interactive 3D MuJoCo viewer for the glovebox")
+    p_view = sub.add_parser("viewer", help="Open static interactive 3D MuJoCo viewer for the glovebox")
     p_view.add_argument("--layout", default="configs/glovebox_layout.yaml")
     p_view.set_defaults(func=cmd_viewer)
+
+    p_anim = sub.add_parser(
+        "animate",
+        help="Play live interactive 3D workflow animation in MuJoCo (or export GIF/MP4)",
+    )
+    p_anim.add_argument("--layout", default="configs/glovebox_layout.yaml")
+    p_anim.add_argument("--campaign", default="configs/campaign_dual_mixed.yaml")
+    p_anim.add_argument("--speed", type=float, default=5.0, help="Playback speed multiplier (e.g. 1.0, 5.0, 12.0)")
+    p_anim.add_argument("--start-s", type=float, default=0.0, help="Simulation start time in seconds")
+    p_anim.add_argument("--duration-s", type=float, default=None, help="Simulated duration in seconds to play/export")
+    p_anim.add_argument("--seed", type=int, default=42)
+    p_anim.add_argument("--loop", action="store_true", help="Loop live playback continuously")
+    p_anim.add_argument(
+        "--export",
+        default=None,
+        help="Export animation to .gif (or .mp4 if ffmpeg installed) instead of launching live window",
+    )
+    p_anim.add_argument("--fps", type=int, default=12, help="Frames per second for exported GIF/MP4")
+    p_anim.add_argument(
+        "--camera",
+        default="iso_overview",
+        choices=["iso_overview", "top_down_layout", "handoff_closeup", "vision_qc_cam"],
+        help="Camera angle for exported animation",
+    )
+    p_anim.set_defaults(func=cmd_animate)
 
     return parser
 

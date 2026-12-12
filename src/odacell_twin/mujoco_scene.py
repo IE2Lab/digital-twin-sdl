@@ -634,20 +634,66 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
-    # Moving OT-2 pipette gantry bar & P300 head (parked over rear mixing area)
-    _add_box(
+    # Articulated OT-2 3-axis gantry (Y rail -> X carriage -> Z P300 pipette)
+    # Local origin inside ot2_body: front-left deck slot sits near x=125, y=105, deck_z=120
+    ot2_y_body = ET.SubElement(
         ot2_body,
+        "body",
+        {"name": "ot2_y_rail_body", "pos": _fmt([0.0, _m(105.0), _m(oh - 125.0)])},
+    )
+    ET.SubElement(
+        ot2_y_body,
+        "joint",
+        {"name": "ot2_y", "type": "slide", "axis": "0 1 0", "range": f"0 {_m(350.0):.5f}"},
+    )
+    _add_box(
+        ot2_y_body,
         "ot2_gantry_x_bar",
-        (ow * 0.5, od * 0.62, oh - 125.0),
+        (ow * 0.5, 0.0, 0.0),
         (ow - 50.0, 42.0, 36.0),
         rgba="0.32 0.58 0.90 1.0",
     )
+    ot2_x_body = ET.SubElement(
+        ot2_y_body,
+        "body",
+        {"name": "ot2_x_carriage_body", "pos": _fmt([_m(125.0), 0.0, 0.0])},
+    )
+    ET.SubElement(
+        ot2_x_body,
+        "joint",
+        {"name": "ot2_x", "type": "slide", "axis": "1 0 0", "range": f"0 {_m(440.0):.5f}"},
+    )
     _add_box(
-        ot2_body,
+        ot2_x_body,
+        "ot2_carriage_block",
+        (0.0, 0.0, -10.0),
+        (48.0, 52.0, 48.0),
+        rgba="0.18 0.42 0.80 1.0",
+    )
+    ot2_z_body = ET.SubElement(
+        ot2_x_body,
+        "body",
+        {"name": "ot2_z_pipette_body", "pos": "0 0 0"},
+    )
+    ET.SubElement(
+        ot2_z_body,
+        "joint",
+        {"name": "ot2_z", "type": "slide", "axis": "0 0 1", "range": f"{-_m(230.0):.5f} 0"},
+    )
+    _add_box(
+        ot2_z_body,
         "ot2_p300_pipette",
-        (ow * 0.45, od * 0.62, oh - 235.0),
-        (36.0, 45.0, 210.0),
+        (0.0, 0.0, -95.0),
+        (26.0, 32.0, 170.0),
         rgba="0.15 0.45 0.85 1.0",
+    )
+    _add_cyl(
+        ot2_z_body,
+        "ot2_pipette_tip",
+        (0.0, 0.0, -205.0),
+        radius_mm=3.8,
+        height_mm=56.0,
+        rgba="0.88 0.94 0.99 0.95",
     )
 
     # 11 ANSI/SLAS Deck Slots visualized on OT-2 deck (color coded by Li / Na / Neutral / Handoff)
@@ -716,6 +762,25 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
+    # Articulated crimper press ram descending during crimp cycle (non-colliding visual piston)
+    ram_body = ET.SubElement(
+        crimper_body,
+        "body",
+        {"name": "crimper_ram_body", "pos": _fmt([_m(die_x - cx), _m(die_y - cy), _m(upper_z0)])},
+    )
+    ET.SubElement(
+        ram_body,
+        "joint",
+        {"name": "crimper_ram_z", "type": "slide", "axis": "0 0 1", "range": f"{-_m(115.0):.5f} 0"},
+    )
+    _add_cyl(
+        ram_body,
+        "crimper_upper_piston",
+        (0.0, 0.0, -14.0),
+        radius_mm=18.0,
+        height_mm=28.0,
+        rgba="0.68 0.72 0.78 1.0",
+    )
     # Die pocket cylinder (visual)
     _add_cyl(
         worldbody,
@@ -772,17 +837,50 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             _add_cyl(st_body, "jig_separator", (0.0, 0.0, 3.9), 9.2, 0.4, "0.96 0.96 0.98 0.95")
             _add_cyl(st_body, "jig_anode_disk", (0.0, 0.0, 4.4), 7.5, 0.5, "0.75 0.78 0.82 1.0")
         elif st_name == "output_tray_finished":
-            # Show sample completed CR2032 coin cells inside the 48-cell removable carrier
-            for gx in range(-2, 3):
-                for gy in range(-1, 2):
-                    _add_cyl(
-                        st_body,
-                        f"finished_cell_{gx}_{gy}",
-                        (gx * 30.0, gy * 30.0, 2.0),
-                        10.0,
-                        3.2,
-                        "0.84 0.86 0.90 1.0",
-                    )
+            # Progressive 48-cell removable carrier grid (8x6); populated live during animation
+            # First 6 slots visible in static renders; animator controls exact count via output_cell_i_z
+            for idx_cell in range(24):
+                col_i = idx_cell % 6
+                row_i = idx_cell // 6
+                gx = (col_i - 2.5) * 28.0
+                gy = (row_i - 1.5) * 28.0
+                cell_b = ET.SubElement(
+                    st_body,
+                    "body",
+                    {"name": f"output_cell_{idx_cell}_body", "pos": _fmt([_m(gx), _m(gy), _m(2.0)])},
+                )
+                ET.SubElement(
+                    cell_b,
+                    "joint",
+                    {
+                        "name": f"output_cell_{idx_cell}_z",
+                        "type": "slide",
+                        "axis": "0 0 1",
+                        "range": f"{-_m(40.0):.5f} {_m(10.0):.5f}",
+                    },
+                )
+                _add_cyl(
+                    cell_b,
+                    f"finished_cell_{idx_cell}",
+                    (0.0, 0.0, 0.0),
+                    10.0,
+                    3.2,
+                    "0.86 0.88 0.92 1.0",
+                )
+        elif st_name == "ocv_triage_station":
+            # Animated spring-loaded pogo-pin OCV/ACIR measurement probe head
+            probe_b = ET.SubElement(
+                st_body,
+                "body",
+                {"name": "ocv_probe_head_body", "pos": _fmt([0.0, _m(28.0), _m(42.0)])},
+            )
+            ET.SubElement(
+                probe_b,
+                "joint",
+                {"name": "ocv_probe_z", "type": "slide", "axis": "0 0 1", "range": f"{-_m(36.0):.5f} 0"},
+            )
+            _add_box(probe_b, "ocv_probe_arm", (0.0, -14.0, 0.0), (14.0, 36.0, 10.0), "0.78 0.52 0.95 1.0")
+            _add_cyl(probe_b, "ocv_probe_pin", (0.0, -28.0, -8.0), 3.0, 14.0, "0.95 0.80 0.22 1.0")
         elif st.station_type == "consumable_tray":
             disk_rgba = (
                 "0.16 0.18 0.20 1.0"
@@ -842,6 +940,27 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             other_mask=MASK_ARM1,
             accent_rgba="0.92 0.45 0.16 1.0",  # Orange accent for Crimper/QC Arm #2
         )
+
+    # --- 6. Dynamic In-Flight Coin Cells & Carried Component (for Live 3D Animation) ---
+    # Each has 3 world-frame slide joints (x, y, z) and contype=0/conaffinity=0 (visual only)
+    for dyn_name, radius_mm, height_mm, rgba in [
+        ("active_cell_stacker", 10.5, 3.6, "0.90 0.82 0.28 1.0"),   # gold-tinted active CR2032 in Arm #1 / OT-2
+        ("active_cell_crimper", 10.5, 3.4, "0.86 0.90 0.96 1.0"),   # silver CR2032 in Arm #2 / Crimper / OCV
+        ("arm1_carried_part", 8.5, 1.4, "0.18 0.82 0.72 1.0"),      # teal component disk held by Arm #1 nozzle
+    ]:
+        dyn_b = ET.SubElement(worldbody, "body", {"name": f"{dyn_name}_body", "pos": "0 0 -0.1"})
+        for axis_name, axis_vec in [("x", "1 0 0"), ("y", "0 1 0"), ("z", "0 0 1")]:
+            ET.SubElement(
+                dyn_b,
+                "joint",
+                {
+                    "name": f"{dyn_name}_{axis_name}",
+                    "type": "slide",
+                    "axis": axis_vec,
+                    "range": "-1.0 3.0",
+                },
+            )
+        _add_cyl(dyn_b, f"{dyn_name}_geom", (0.0, 0.0, 0.0), radius_mm, height_mm, rgba)
 
     ET.indent(mujoco_el, space="  ")
     return ET.tostring(mujoco_el, encoding="unicode")
