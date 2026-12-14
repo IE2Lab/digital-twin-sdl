@@ -35,3 +35,15 @@ A coupled **Layer 1 (SimPy Workflow & Throughput)** + **Layer 3 (MuJoCo 3D Glove
 # Run unit & integration test suite
 .venv/bin/pytest -v
 ```
+
+## Documentation
+
+Full technical, scientific, and procurement documentation lives in [`docs/`](docs/index.md):
+
+1. [Why a Digital Twin?](docs/01-why-digital-twin.md) — Feasibility, ROI, the AI discovery caveat, and the 3-layer architecture
+2. [What You Can Do With It](docs/02-capabilities-and-workflows.md) — Capabilities overview and CLI cookbook
+3. [Architecture & Codebase Reference](docs/03-architecture-and-codebase.md) — Modules, Dobot MG400 kinematics, MuJoCo MJCF, and SimPy DES
+4. [LIB (LFP) + Sodium Metal Engineering](docs/04-chemistry-and-glovebox.md) — Argon glovebox constraints, Na-foil handling, DME volatility, and Li↔Na segregation
+5. [Translating to Real Hardware (Sim-to-Real)](docs/05-sim-to-real-translation.md) — HAL driver mapping, breadboard calibration, and phased commissioning
+6. [Validation Findings & Case Studies](docs/06-validation-findings.md) — Defects caught pre-hardware, 2200×900 vs. 1800×780 sizing, and throughput KPIs
+7. [Hardware BOM & Cost Estimate (USD)](docs/07-hardware-bom-and-cost.md) — Itemized budget across Lean, Standard Research, and Premium MBraun tiers
