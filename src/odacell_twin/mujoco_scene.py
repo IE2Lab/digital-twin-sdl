@@ -1,6 +1,6 @@
 """Layer 3: Programmatic MuJoCo MJCF 3D Scene Builder for ODACell v2 Argon Glovebox.
 
-Generates an exact millimeter-accurate (converted to meters) 3D MuJoCo model containing:
+Builds a 3D MuJoCo model from millimetre layout dimensions and illustrative equipment details:
 - Argon glovebox enclosure (floor, back/side walls, ceiling frame, antechamber port)
 - Opentrons OT-2 liquid handler (gantry, pipette carriage, 11 ANSI/SLAS deck slots, vials, tip racks)
 - Two Dobot MG400 4-axis parallelogram arms on 60 mm risers with exact serial/leveled kinematics
@@ -38,6 +38,24 @@ MM_TO_M = 1e-3
 MASK_ENV = 1
 MASK_ARM1 = 2
 MASK_ARM2 = 4
+
+STEEL = "0.68 0.73 0.78 1"
+ALLOY = "0.84 0.87 0.90 1"
+GRAPHITE = "0.15 0.19 0.24 1"
+RUBBER = "0.075 0.095 0.12 1"
+WHITE = "0.94 0.955 0.97 1"
+CYAN = "0.12 0.83 0.95 1"
+OT2_ZERO = (125.0, 105.0)
+OT2_TIP_DROP = 233.0
+OT2_GANTRY_OFFSET = 125.0
+RAM_CLEARANCE = 125.0
+PISTON_HEIGHT = 28.0
+TRANSFER_CELL_HEIGHT = 3.4
+PROBE_HEIGHT = 42.0
+PROBE_DROP = 15.0
+CONTACT_HEIGHT = 0.2
+CARRIER_COLS, CARRIER_ROWS = 8, 6
+CARRIER_SLOTS = CARRIER_COLS * CARRIER_ROWS
 
 
 def _m(val_mm: float) -> float:
@@ -149,6 +167,13 @@ def _build_dobot_mg400(
         rgba=accent_rgba,
     )
 
+    for i in (-1, 1):
+        for j in (-1, 1):
+            x, y = i * (base_w / 2 - 12), j * (base_d / 2 - 12)
+            _add_cyl(base_body, f"{arm_name}_boss_{i}_{j}", (x, y, riser_h + 72), 6, 1, GRAPHITE)
+            _add_cyl(base_body, f"{arm_name}_bolt_{i}_{j}", (x, y, riser_h + 73), 4, 2, STEEL)
+    _add_box(base_body, f"{arm_name}_foot", (0, 0, 3), (base_w + 16, base_d + 16, 6), GRAPHITE)
+
     # Joint 1: Turret rotating around +Z at shoulder height
     turret = ET.SubElement(
         base_body,
@@ -178,6 +203,35 @@ def _build_dobot_mg400(
         contype=self_mask,
         conaffinity=other_mask,
     )
+
+    # Bearing races, gearbox covers and parallel rails follow their parent joints.
+    # Decorative solids do not enlarge the tested collision volumes.
+    _add_cyl(base_body, f"{arm_name}_turntable", (0, 0, riser_h + 74), 57, 5, GRAPHITE)
+    _add_box(base_body, f"{arm_name}_seal", (0, 0, riser_h + 12), (base_w + 1, base_d + 1, 3), RUBBER)
+    for i in range(10):
+        _add_box(base_body, f"{arm_name}_vent_{i}", (-55 + i * 7, -base_d / 2, riser_h + 36), (3, 2, 22), GRAPHITE)
+    _add_box(turret, f"{arm_name}_shoulder_yoke", (22, 0, -9), (47, 54, 33), WHITE)
+    _add_cyl(turret, f"{arm_name}_bearing", (0, 0, -26), 49, 5, accent_rgba)
+
+    for i in (-1, 1):
+        _add_cyl(
+            base_body,
+            f"{arm_name}_socket_{i}",
+            (32 + 21 * i, -base_d / 2, riser_h + 37),
+            9,
+            6,
+            GRAPHITE,
+            euler_deg=(90, 0, 0),
+        )
+        _add_cyl(
+            base_body,
+            f"{arm_name}_connector_{i}",
+            (32 + 21 * i, -base_d / 2 - 3, riser_h + 37),
+            6,
+            3,
+            STEEL,
+            euler_deg=(90, 0, 0),
+        )
 
     # Joint 2: Rear Upper Arm (L1 = 175 mm along +Z when j2=0, pitching around +Y toward +X)
     upper = ET.SubElement(
@@ -255,6 +309,20 @@ def _build_dobot_mg400(
         euler_deg=(90.0, 0.0, 0.0),
     )
 
+    for link, parent, z, offset in [("shoulder", upper, 0, 25), ("elbow", upper, MG400_L1_MM, 22)]:
+        for side in (-1, 1):
+            tag = f"{arm_name}_{link}_{side}"
+            for name, dy, r, color in [
+                ("hub", 0, 23, WHITE),
+                ("ring", 4, 18, accent_rgba),
+                ("cap", 6, 14, GRAPHITE),
+                ("axle", 8, 6, STEEL),
+            ]:
+                _add_cyl(parent, f"{tag}_{name}", (0, side * (offset + dy), z), r, 5, color, euler_deg=(90, 0, 0))
+    for side in (-1, 1):
+        _add_box(upper, f"{arm_name}_tie_{side}", (-15, side * 21, MG400_L1_MM / 2), (9, 6, MG400_L1_MM), GRAPHITE)
+        _add_box(forearm, f"{arm_name}_rail_{side}", (MG400_L2_MM / 2, side * 17, 5), (MG400_L2_MM, 5, 7), STEEL)
+
     # Parallelogram-leveled Wrist (stays strictly vertical in world frame)
     wrist = ET.SubElement(
         forearm,
@@ -283,6 +351,16 @@ def _build_dobot_mg400(
         contype=self_mask,
         conaffinity=env_and_other,
     )
+
+    _add_cyl(wrist, f"{arm_name}_wrist_hub", (0, 0, 0), 18, 40, WHITE, euler_deg=(90, 0, 0))
+    _add_cyl(wrist, f"{arm_name}_wrist_axle", (0, 0, 0), 12, 43, GRAPHITE, euler_deg=(90, 0, 0))
+    _add_cyl(wrist, f"{arm_name}_servo", (MG400_L_FLANGE_R_MM, 0, 5), 16, 27, WHITE)
+    _add_cyl(wrist, f"{arm_name}_servo_cap", (MG400_L_FLANGE_R_MM, 0, 19), 13, 4, accent_rgba)
+
+    _add_cyl(wrist, f"{arm_name}_bearing_pin", (0, 0, 0), 5, 45, STEEL, euler_deg=(90, 0, 0))
+    _add_box(forearm, f"{arm_name}_conduit", (MG400_L2_MM / 2, 0, 15), (MG400_L2_MM - 20, 8, 6), RUBBER)
+    for i in (1, 2, 3):
+        _add_box(forearm, f"{arm_name}_clip_{i}", (MG400_L2_MM * i / 4, 0, 16), (6, 14, 6), STEEL)
 
     # Joint 4: Tool Flange + End-Effector
     ee = ET.SubElement(
@@ -315,7 +393,9 @@ def _build_dobot_mg400(
         contype=self_mask,
         conaffinity=env_and_other,
     )
+    _add_cyl(ee, f"{arm_name}_chuck", (0, 0, -31), 16.5, 7, STEEL)
     if "vacuum" in arm.end_effector:
+        _add_cyl(ee, f"{arm_name}_suction_cup", (0, 0, 2 - ee_len), 7, 4, RUBBER)
         # Slim vacuum suction nozzle + PTFE Na-foil micro-tip
         _add_cyl(
             ee,
@@ -328,6 +408,7 @@ def _build_dobot_mg400(
             conaffinity=env_and_other,
         )
     else:
+        _add_box(ee, f"{arm_name}_jaw_block", (0, 0, -39), (24, 30, 10), ALLOY)
         # 2-finger parallel electric gripper for CR2032 (20 mm OD)
         finger_h = max(12.0, ee_len - 36.0)
         z_mid = -(36.0 + finger_h * 0.5)
@@ -350,6 +431,9 @@ def _build_dobot_mg400(
             conaffinity=env_and_other,
         )
 
+        for side in (-1, 1):
+            _add_box(ee, f"{arm_name}_jaw_pad_{side}", (0, 12 * side, 4 - ee_len), (11, 6, 8), RUBBER)
+
     # Exact TCP site at end-effector tip (z = -ee_len)
     ET.SubElement(
         ee,
@@ -358,67 +442,14 @@ def _build_dobot_mg400(
             "name": f"{arm_name}_tcp",
             "pos": _fmt([0.0, 0.0, -_m(ee_len)]),
             "size": "0.005",
-            "rgba": "1.0 0.2 0.2 0.9",
+            "rgba": "1 0 0 0",
         },
     )
 
 
-def build_mujoco_xml(layout: LayoutConfig) -> str:
-    """Construct complete MJCF XML string for the ODACell v2 Argon glovebox digital twin."""
+def _build_enclosure(worldbody: ET.Element, layout: LayoutConfig) -> None:
     gb = layout.glovebox
-    lh = layout.liquid_handler
-    cr = layout.crimper
     cam = layout.vision_camera
-
-    mujoco_el = ET.Element("mujoco", {"model": layout.name})
-    ET.SubElement(
-        mujoco_el,
-        "compiler",
-        {"angle": "degree", "coordinate": "local", "inertiafromgeom": "true"},
-    )
-    ET.SubElement(
-        mujoco_el,
-        "option",
-        {"gravity": "0 0 -9.81", "timestep": "0.002"},
-    )
-
-    # Visual quality settings
-    visual = ET.SubElement(mujoco_el, "visual")
-    ET.SubElement(visual, "global", {"offwidth": "1280", "offheight": "800"})
-    ET.SubElement(
-        visual,
-        "headlight",
-        {"diffuse": "0.65 0.65 0.68", "ambient": "0.35 0.35 0.38", "specular": "0.25 0.25 0.25"},
-    )
-
-    # Assets (clean lab grid floor texture)
-    asset = ET.SubElement(mujoco_el, "asset")
-    ET.SubElement(
-        asset,
-        "texture",
-        {
-            "name": "grid_tex",
-            "type": "2d",
-            "builtin": "checker",
-            "width": "512",
-            "height": "512",
-            "rgb1": "0.86 0.88 0.91",
-            "rgb2": "0.80 0.83 0.87",
-        },
-    )
-    ET.SubElement(
-        asset,
-        "material",
-        {
-            "name": "gb_floor_mat",
-            "texture": "grid_tex",
-            "texrepeat": f"{int(gb.width_mm / 100)} {int(gb.depth_mm / 100)}",
-            "reflectance": "0.08",
-        },
-    )
-
-    worldbody = ET.SubElement(mujoco_el, "worldbody")
-
     # Lighting inside glovebox
     ET.SubElement(
         worldbody,
@@ -426,7 +457,7 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         {
             "pos": _fmt([_m(gb.width_mm * 0.35), _m(gb.depth_mm * 0.45), _m(gb.height_mm * 1.4)]),
             "dir": "0 0.15 -1",
-            "diffuse": "0.75 0.75 0.78",
+            "diffuse": "0.42 0.42 0.42",
         },
     )
     ET.SubElement(
@@ -435,70 +466,44 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         {
             "pos": _fmt([_m(gb.width_mm * 0.75), _m(gb.depth_mm * 0.45), _m(gb.height_mm * 1.4)]),
             "dir": "0 0.15 -1",
-            "diffuse": "0.65 0.65 0.70",
+            "diffuse": "0.25 0.26 0.27",
+            "castshadow": "false",
         },
     )
 
-    # --- Cameras ---
-    cx_m = _m(gb.width_mm * 0.5)
-    cy_m = _m(gb.depth_mm * 0.5)
-    # 1) Isometric 3/4 overview from front-left-above
+    # MuJoCo, Cycles and the CPU fallback share the same optical frames.
+    w, d, h = gb.width_mm, gb.depth_mm, gb.height_mm
+    side = 1 if gb.antechamber_side == "right" else -1
+    center = w / 2 + side * 160
+    jx, jy, _ = layout.stations["assembly_vision_jig"].position_mm
+    ET.SubElement(worldbody, "body", name="scene_center", pos=_fmt([_m(center), _m(d / 2), 0.33]))
+    ET.SubElement(worldbody, "body", name="handoff_center", pos=_fmt([_m(jx), _m(jy), 0.20]))
     ET.SubElement(
         worldbody,
         "camera",
-        {
-            "name": "iso_overview",
-            "mode": "targetbody",
-            "target": "scene_center",
-            "pos": _fmt([cx_m - 0.35, -1.55, 1.48]),
-            "fovy": "42",
-        },
+        name="iso_overview",
+        mode="targetbody",
+        target="scene_center",
+        pos=_fmt([_m(center + side * 0.36 * w), _m(d / 2 - 1.58 * w), _m(330 + 0.74 * w)]),
+        fovy="29",
     )
-    # 2) Top-down engineering floor plan
+    ET.SubElement(
+        worldbody, "camera", name="top_down_layout", pos=_fmt([_m(center), _m(d / 2), _m(1.85 * w)]), fovy="29"
+    )
     ET.SubElement(
         worldbody,
         "camera",
-        {
-            "name": "top_down_layout",
-            "mode": "targetbody",
-            "target": "scene_center",
-            "pos": _fmt([cx_m, cy_m - 0.01, 2.55]),
-            "fovy": "48",
-        },
+        name="handoff_closeup",
+        mode="targetbody",
+        target="handoff_center",
+        pos=_fmt([_m(jx + 230), _m(jy - 1480), 0.84]),
+        fovy="32",
     )
-    # 3) Synthetic OpenCV Vision QC Camera looking straight down at assembly_vision_jig
-    ET.SubElement(
-        worldbody,
-        "camera",
-        {
-            "name": "vision_qc_cam",
-            "mode": "targetbody",
-            "target": "assembly_vision_jig_body",
-            "pos": _fmt([_m(cam.position_mm[0]), _m(cam.position_mm[1] - 0.5), _m(cam.position_mm[2])]),
-            "fovy": "28",
-        },
-    )
-    # 4) Close-up of OT-2 -> Arm 1 -> Jig -> Arm 2 -> Crimper transfer corridor
-    ET.SubElement(
-        worldbody,
-        "camera",
-        {
-            "name": "handoff_closeup",
-            "mode": "targetbody",
-            "target": "assembly_vision_jig_body",
-            "pos": _fmt([_m(1220.0), _m(-650.0), _m(620.0)]),
-            "fovy": "40",
-        },
-    )
+    # Start just below the physical lens. A vertical fixed camera keeps +Y up.
+    vx, vy, vz = cam.position_mm
+    ET.SubElement(worldbody, "camera", name="vision_qc_cam", pos=_fmt([_m(vx), _m(vy), _m(vz - 35)]), fovy="25")
 
-    # Invisible center target for overview cameras
-    ET.SubElement(
-        worldbody,
-        "body",
-        {"name": "scene_center", "pos": _fmt([cx_m, cy_m, 0.18])},
-    )
-
-    # --- 1. Argon Glovebox Floor & Structural Walls ---
+    # Glovebox floor and wall collision volumes
     wall_t = 18.0
     ET.SubElement(
         worldbody,
@@ -508,7 +513,7 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             "type": "box",
             "pos": _fmt([_m(gb.width_mm * 0.5), _m(gb.depth_mm * 0.5), -0.01]),
             "size": _fmt([_m(gb.width_mm * 0.5), _m(gb.depth_mm * 0.5), 0.01]),
-            "material": "gb_floor_mat",
+            "rgba": STEEL,
             "contype": str(MASK_ENV),
             "conaffinity": str(MASK_ARM1 | MASK_ARM2),
         },
@@ -519,7 +524,7 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         "gb_wall_back",
         (gb.width_mm * 0.5, gb.depth_mm + wall_t * 0.5, gb.height_mm * 0.5),
         (gb.width_mm, wall_t, gb.height_mm),
-        rgba="0.72 0.76 0.82 0.85",
+        rgba=ALLOY,
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
@@ -529,7 +534,7 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         "gb_wall_left",
         (-wall_t * 0.5, gb.depth_mm * 0.5, gb.height_mm * 0.5),
         (wall_t, gb.depth_mm, gb.height_mm),
-        rgba="0.72 0.76 0.82 0.70",
+        rgba="0.72 0.76 0.82 0",
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
@@ -539,17 +544,17 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         "gb_wall_right",
         (gb.width_mm + wall_t * 0.5, gb.depth_mm * 0.5, gb.height_mm * 0.5),
         (wall_t, gb.depth_mm, gb.height_mm),
-        rgba="0.72 0.76 0.82 0.55",
+        rgba="0.72 0.76 0.82 0",
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
-    # Front glass boundary collision plane (nearly invisible visual strip at floor/top)
+    # Front glass boundary collision plane (hidden in the cutaway)
     _add_box(
         worldbody,
         "gb_wall_front_collider",
         (gb.width_mm * 0.5, -wall_t * 0.5, gb.height_mm * 0.5),
         (gb.width_mm, wall_t, gb.height_mm),
-        rgba="0.55 0.80 0.95 0.05",
+        rgba="0.55 0.80 0.95 0",
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
@@ -561,19 +566,78 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         (gb.width_mm, 12.0, 24.0),
         rgba="0.28 0.32 0.38 1.0",
     )
-    # Exterior cylindrical antechamber on right side (visual indicator for operator restocks)
-    if gb.antechamber_side == "right":
+    # Cutaway enclosure. Keep the side collision walls but expose the workspace.
+    for i, x in enumerate((0, w / 3, 2 * w / 3, w)):
+        _add_box(worldbody, f"gb_stile_{i}", (x, d - 4, h / 2), (18, 10, h), STEEL)
+    for z in (24, h - 28):
+        _add_box(worldbody, f"gb_beam_{z}", (w / 2, d - 14, z), (w, 28, 48), STEEL)
+    _add_box(worldbody, "gb_light_strip", (w / 2, d - 30, h - 32), (w - 44, 6, 16), WHITE)
+    for i in range(2):
+        for j in range(12):
+            _add_box(
+                worldbody,
+                f"gb_filter_{i}_{j}",
+                (w * (0.47 + 0.36 * i), d - 1, h - 125 - j * 7),
+                (200, 3, 3),
+                GRAPHITE,
+            )
+    # Pressure lock with wall flange, bands, end plate and latch.
+    edge = w if side == 1 else 0
+
+    def lock_ring(name, x, radius, length, color):
         _add_cyl(
             worldbody,
-            "gb_antechamber_main",
-            (gb.width_mm + 210.0, gb.depth_mm * 0.44, 240.0),
-            radius_mm=195.0,
-            height_mm=380.0,
-            rgba="0.65 0.70 0.76 0.75",
-            euler_deg=(0.0, 90.0, 0.0),
+            "gb_antechamber_" + name,
+            (edge + side * x, d * 0.44, 240),
+            radius,
+            length,
+            color,
+            euler_deg=(0, 90, 0),
         )
 
-    # --- 2. Opentrons OT-2 Liquid Handler ---
+    _add_box(worldbody, "gb_port_panel", (edge + side * 9, d * 0.44, 242), (18, 475, 484), ALLOY)
+    lock_ring("main", 210, 195, 380, STEEL)
+    lock_ring("mount", 20, 216, 40, GRAPHITE)
+    lock_ring("flange", 46, 211, 16, ALLOY)
+    lock_ring("seal", 385, 204, 22, RUBBER)
+    lock_ring("door", 404, 208, 20, ALLOY)
+    lock_ring("recess", 415, 166, 4, GRAPHITE)
+    lock_ring("cover", 419, 155, 8, STEEL)
+    lock_ring("hub", 438, 36, 36, GRAPHITE)
+    _add_box(worldbody, "gb_handle", (edge + side * 460, d * 0.44, 240), (18, 210, 22), STEEL)
+
+    for i in range(12):
+        a = i * math.pi / 6
+        _add_cyl(
+            worldbody,
+            f"gb_port_bolt_{i}",
+            (edge + side * 415, d * 0.44 + 186 * math.cos(a), 240 + 186 * math.sin(a)),
+            7,
+            6,
+            GRAPHITE,
+            euler_deg=(0, 90, 0),
+        )
+    for i in (-1, 1):
+        _add_box(worldbody, f"gb_latch_{i}", (edge + side * 385, d * 0.44 + 197 * i, 240), (94, 29, 48), GRAPHITE)
+    # Stainless service rail along the rear bulkhead.
+    _add_box(worldbody, "gb_service_channel", (w / 2, d - 13, 115), (w - 20, 26, 64), GRAPHITE)
+    for i in range(12):
+        _add_cyl(
+            worldbody, f"gb_outlet_{i}", ((i + 0.5) * w / 12, d - 27, 115), 20, 8, STEEL, euler_deg=(90, 0, 0)
+        )
+        _add_cyl(
+            worldbody,
+            f"gb_outlet_seal_{i}",
+            ((i + 0.5) * w / 12, d - 32, 115),
+            13,
+            6,
+            RUBBER,
+            euler_deg=(90, 0, 0),
+        )
+
+
+def _build_liquid_handler(worldbody: ET.Element, layout: LayoutConfig) -> None:
+    lh = layout.liquid_handler
     ox, oy, oz = lh.origin_mm
     ow, od, oh = lh.size_mm
     deck_z = lh.deck_z_mm
@@ -592,7 +656,7 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
-    # 4 corner structural aluminum pillars (30x30 mm) — right side open between front/back pillars!
+    # Corner posts leave the right side open for handoff.
     pillar_w = 28.0
     for px_name, px in [("fl", pillar_w * 0.5), ("fr", ow - pillar_w * 0.5), ("bl", pillar_w * 0.5), ("br", ow - pillar_w * 0.5)]:
         py = pillar_w * 0.5 if px_name.startswith("f") else od - pillar_w * 0.5
@@ -611,16 +675,18 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         "ot2_top_frame",
         (ow * 0.5, od * 0.5, oh - 35.0),
         (ow, od, 70.0),
-        rgba="0.16 0.19 0.24 0.92",
+        rgba=GRAPHITE,
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
+    for i in range(15):
+        _add_box(ot2_body, f"ot2_intake_{i}", (50 + 9 * i, -1, deck_z / 2), (4, 3, 39), RUBBER)
     # Left & back acrylic panels (right panel removed for Dobot #1 access!)
     _add_box(
         ot2_body,
         "ot2_left_panel",
-        (8.0, od * 0.5, deck_z + (oh - deck_z) * 0.5),
-        (10.0, od - 60.0, oh - deck_z - 70.0),
+        (8.0, od * 0.5, (deck_z + oh - 70) / 2),
+        (10.0, od - 56.0, oh - deck_z - 70.0),
         rgba="0.45 0.72 0.95 0.28",
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
@@ -628,18 +694,25 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
     _add_box(
         ot2_body,
         "ot2_back_panel",
-        (ow * 0.5, od - 25.0, deck_z + (oh - deck_z) * 0.5),
-        (ow - 60.0, 50.0, oh - deck_z - 70.0),
+        (ow * 0.5, od - 25.0, (deck_z + oh - 70) / 2),
+        (ow - 56.0, 50.0, oh - deck_z - 70.0),
         rgba="0.25 0.28 0.34 0.95",
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
+    _add_box(ot2_body, "ot2_lid", (ow / 2, od / 2, oh - 1), (ow + 1, od + 1, 5), GRAPHITE)
+    _add_box(ot2_body, "ot2_fascia", (ow / 2, -2, oh - 36), (ow - 8, 5, 59), WHITE)
+    _add_box(ot2_body, "ot2_light_strip", (ow / 2, 18, oh - 71), (ow - 60, 12, 5), WHITE)
+    _add_box(ot2_body, "ot2_power_led", (ow - 50, -6, oh - 36), (38, 4, 5), CYAN)
+    _add_box(ot2_body, "ot2_deck", (ow / 2, od / 2, deck_z - 3), (ow - 6, od - 6, 8), ALLOY)
+    for i, x in enumerate((21, ow - 21)):
+        _add_box(ot2_body, f"ot2_y_track_{i}", (x, od / 2, oh - 98), (26, od - 56, 56), STEEL)
     # Articulated OT-2 3-axis gantry (Y rail -> X carriage -> Z P300 pipette)
     # Local origin inside ot2_body: front-left deck slot sits near x=125, y=105, deck_z=120
     ot2_y_body = ET.SubElement(
         ot2_body,
         "body",
-        {"name": "ot2_y_rail_body", "pos": _fmt([0.0, _m(105.0), _m(oh - 125.0)])},
+        {"name": "ot2_y_rail_body", "pos": _fmt([0.0, _m(OT2_ZERO[1]), _m(oh - OT2_GANTRY_OFFSET)])},
     )
     ET.SubElement(
         ot2_y_body,
@@ -656,7 +729,7 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
     ot2_x_body = ET.SubElement(
         ot2_y_body,
         "body",
-        {"name": "ot2_x_carriage_body", "pos": _fmt([_m(125.0), 0.0, 0.0])},
+        {"name": "ot2_x_carriage_body", "pos": _fmt([_m(OT2_ZERO[0]), 0.0, 0.0])},
     )
     ET.SubElement(
         ot2_x_body,
@@ -670,6 +743,9 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         (48.0, 52.0, 48.0),
         rgba="0.18 0.42 0.80 1.0",
     )
+    # Fixed vertical guide overlaps the pipette even at maximum Z travel.
+    _add_box(ot2_x_body, "ot2_z_guide", (0, 21, -140), (21, 15, 268), STEEL)
+    _add_box(ot2_x_body, "ot2_motor", (0, -24, -48), (52, 24, 100), WHITE)
     ot2_z_body = ET.SubElement(
         ot2_x_body,
         "body",
@@ -690,17 +766,18 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
     _add_cyl(
         ot2_z_body,
         "ot2_pipette_tip",
-        (0.0, 0.0, -205.0),
+        (0.0, 0.0, 28.0 - OT2_TIP_DROP),
         radius_mm=3.8,
         height_mm=56.0,
         rgba="0.88 0.94 0.99 0.95",
     )
 
-    # 11 ANSI/SLAS Deck Slots visualized on OT-2 deck (color coded by Li / Na / Neutral / Handoff)
+    _add_cyl(ot2_z_body, "ot2_tip_collar", (0, 0, -184), 9, 18, GRAPHITE)
+    # Ten racks plus the dosing nest. Labware patterns are representative.
     slot_colors = {
         (0, 0): ("li_tips_1", "0.20 0.52 0.90 1.0"),
         (1, 0): ("na_tips_1", "0.92 0.48 0.16 1.0"),
-        (2, 0): ("handoff_nest_s3", "0.95 0.78 0.15 1.0"),
+        # Slot 3 is the configured dosing nest, built once with the stations.
         (0, 1): ("li_stocks", "0.14 0.38 0.78 1.0"),
         (1, 1): ("na_stocks", "0.82 0.35 0.10 1.0"),
         (2, 1): ("solvents", "0.22 0.68 0.45 1.0"),
@@ -711,8 +788,8 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         (1, 3): ("na_tips_2", "0.92 0.48 0.16 0.85"),
     }
     for (col, row), (label, rgba) in slot_colors.items():
-        sx = 125.0 + col * 145.0
-        sy = 105.0 + row * 105.0
+        sx = OT2_ZERO[0] + col * 145.0
+        sy = OT2_ZERO[1] + row * 105.0
         _add_box(
             ot2_body,
             f"ot2_slot_{label}",
@@ -721,7 +798,22 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             rgba=rgba,
         )
 
-    # --- 3. MTI MSK-160E Electric Coin Cell Crimper (Open-Front C-Frame) ---
+        stock = label in {"li_stocks", "na_stocks", "solvents", "additives"}
+        nx, ny = (4, 3) if stock else (6, 4)
+        for i in range(nx):
+            for j in range(ny):
+                x = sx + (i - (nx - 1) / 2) * 120 / nx
+                y = sy + (j - (ny - 1) / 2) * 80 / ny
+                tag = f"ot2_{label}_{i}_{j}"
+                if stock:
+                    _add_cyl(ot2_body, tag + "_vial", (x, y, deck_z + 39), 10, 30, ALLOY)
+                    _add_cyl(ot2_body, tag + "_cap", (x, y, deck_z + 58), 9, 9, GRAPHITE)
+                else:
+                    _add_cyl(ot2_body, tag + "_well", (x, y, deck_z + 27), 6, 6, WHITE)
+
+
+def _build_crimper(worldbody: ET.Element, layout: LayoutConfig) -> None:
+    cr = layout.crimper
     cx, cy, cz = cr.base_center_mm
     cw, cd, ch = cr.size_mm
     die_x, die_y, die_z = cr.die_position_mm
@@ -750,8 +842,8 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         contype=MASK_ENV,
         conaffinity=MASK_ARM1 | MASK_ARM2,
     )
-    # Upper motorized press head (125 mm daylight above die so parallel gripper enters horizontally)
-    upper_z0 = die_z + 125.0
+    # Upper motorized press head above the die
+    upper_z0 = die_z + RAM_CLEARANCE
     upper_h = max(40.0, ch - upper_z0)
     _add_box(
         crimper_body,
@@ -776,11 +868,36 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
     _add_cyl(
         ram_body,
         "crimper_upper_piston",
-        (0.0, 0.0, -14.0),
+        (0.0, 0.0, -PISTON_HEIGHT / 2),
         radius_mm=18.0,
-        height_mm=28.0,
+        height_mm=PISTON_HEIGHT,
         rgba="0.68 0.72 0.78 1.0",
     )
+    _add_cyl(ram_body, "crimper_ram_shaft", (0, 0, 58), 12, 118, STEEL)
+    _add_box(crimper_body, "crimper_lid", (0, 0, ch), (cw * 0.91, cd, 6), STEEL)
+    _add_box(
+        crimper_body, "crimper_panel", (0, -cd / 2, upper_z0 + upper_h * 0.55), (cw * 0.8, 6, upper_h * 0.7), WHITE
+    )
+    _add_box(
+        crimper_body,
+        "crimper_display",
+        (-cw * 0.16, -cd / 2 - 4, upper_z0 + upper_h * 0.55),
+        (cw * 0.34, 5, upper_h * 0.35),
+        RUBBER,
+    )
+    for i, color in enumerate((CYAN, "0.88 0.17 0.07 1")):
+        _add_cyl(
+            crimper_body,
+            f"crimper_button_{i}",
+            (cw * (0.15 + 0.14 * i), -cd / 2 - 5, upper_z0 + upper_h * 0.55),
+            10,
+            10,
+            color,
+            euler_deg=(90, 0, 0),
+        )
+    for i in range(9):
+        _add_box(crimper_body, f"crimper_vent_{i}", (0, -cd / 2, 30 + i * 8), (cw * 0.65, 3, 3), RUBBER)
+    _add_box(crimper_body, "crimper_trim", (0, 0, die_z - 21), (cw + 1, cd + 1, 10), STEEL)
     # Die pocket cylinder (visual)
     _add_cyl(
         worldbody,
@@ -791,7 +908,13 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         rgba="0.78 0.80 0.84 1.0",
     )
 
-    # --- 4. Stations, Trays, Vision QC Jig, Coin Cells & Overhead Camera ---
+    _add_cyl(worldbody, "crimper_die_ring", (die_x, die_y, die_z - 12), 24, 7, GRAPHITE)
+    _add_cyl(worldbody, "crimper_ram_gland", (die_x, die_y, upper_z0 - 2), 22, 6, GRAPHITE)
+
+
+def _build_stations(worldbody: ET.Element, layout: LayoutConfig) -> None:
+    lh = layout.liquid_handler
+    deck_surface = lh.origin_mm[2] + lh.deck_z_mm
     station_colors = {
         "handoff": "0.95 0.78 0.15 0.95",
         "assembly": "0.18 0.72 0.65 1.0",
@@ -813,8 +936,10 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         )
         rgba = station_colors.get(st.station_type, "0.5 0.5 0.5 1.0")
         # Support pedestal down to floor for elevated jigs/stations
-        if sz > sh + 5.0 and st.station_type != "handoff":
-            ped_h = sz - sh
+        support_z = deck_surface if st.station_type == "handoff" else 0.0
+        sh = min(sh, sz - support_z) if sz > support_z else sh
+        if sz > support_z + sh:
+            ped_h = sz - support_z - sh
             _add_box(
                 st_body,
                 f"{st_name}_pedestal",
@@ -822,6 +947,13 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
                 (sw * 0.72, sd * 0.72, ped_h),
                 rgba="0.45 0.48 0.54 1.0",
             )
+        if st.station_type == "waste":
+            _add_box(st_body, f"{st_name}_bottom", (0, 0, 2 - sh), (sw, sd, 4), RUBBER)
+            for side in (-1, 1):
+                _add_box(st_body, f"{st_name}_side_{side}", (side * (sw - 5) / 2, 0, -sh / 2), (5, sd, sh), rgba)
+                panel = f"{st_name}_tray" if side < 0 else f"{st_name}_rear"
+                _add_box(st_body, panel, (0, side * (sd - 5) / 2, -sh / 2), (sw - 10, 5, sh), rgba)
+            continue
         _add_box(
             st_body,
             f"{st_name}_tray",
@@ -829,25 +961,32 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             (sw, sd, sh),
             rgba=rgba,
         )
+        for i, (x, y) in enumerate([(a * (sw / 2 - 6), b * (sd / 2 - 6)) for a in (-1, 1) for b in (-1, 1)]):
+            _add_cyl(st_body, f"{st_name}_bolt_{i}", (x, y, 0), 2.6, 1.5, STEEL)
         # Render realistic CR2032 coin cell / electrode disk grid on trays & jigs
         if st_name == "assembly_vision_jig":
+            _add_box(st_body, "jig_face", (0, 0, -1), (sw - 20, sd - 16, 2.1), ALLOY)
+            for i in (-1, 1):
+                for j in (-1, 1):
+                    _add_cyl(st_body, f"jig_fiducial_{i}_{j}", (38 * i, 30 * j, 0.1), 4, 0.2, RUBBER)
+                    _add_cyl(st_body, f"jig_datum_{i}_{j}", (38 * i, 30 * j, 0.2), 1.5, 0.2, WHITE)
+                    _add_cyl(st_body, f"jig_stop_{i}_{j}", (10 * i, 10 * j, 1.5), 3, 3, STEEL)
             # CR2032 positive case + LFP cathode + separator + Na/Graphite disk centered on jig
             _add_cyl(st_body, "jig_cr2032_case", (0.0, 0.0, 1.5), 10.0, 3.0, "0.82 0.84 0.88 1.0")
             _add_cyl(st_body, "jig_cathode_lfp", (0.0, 0.0, 3.3), 7.0, 0.6, "0.18 0.18 0.20 1.0")
-            _add_cyl(st_body, "jig_separator", (0.0, 0.0, 3.9), 9.2, 0.4, "0.96 0.96 0.98 0.95")
-            _add_cyl(st_body, "jig_anode_disk", (0.0, 0.0, 4.4), 7.5, 0.5, "0.75 0.78 0.82 1.0")
+            _add_cyl(st_body, "jig_separator", (0.0, 0.0, 3.8), 9.2, 0.4, "0.96 0.96 0.98 0.95")
+            _add_cyl(st_body, "jig_anode_disk", (0.0, 0.0, 4.25), 7.5, 0.5, "0.75 0.78 0.82 1.0")
         elif st_name == "output_tray_finished":
             # Progressive 48-cell removable carrier grid (8x6); populated live during animation
-            # First 6 slots visible in static renders; animator controls exact count via output_cell_i_z
-            for idx_cell in range(24):
-                col_i = idx_cell % 6
-                row_i = idx_cell // 6
-                gx = (col_i - 2.5) * 28.0
-                gy = (row_i - 1.5) * 28.0
+            for idx_cell in range(CARRIER_SLOTS):
+                row, col = divmod(idx_cell, CARRIER_COLS)
+                gx = (col - (CARRIER_COLS - 1) / 2) * sw / CARRIER_COLS
+                gy = (row - (CARRIER_ROWS - 1) / 2) * sd / CARRIER_ROWS
+                _add_cyl(st_body, f"carrier_pad_{idx_cell}", (gx, gy, 0), 11, 0.4, GRAPHITE)
                 cell_b = ET.SubElement(
                     st_body,
                     "body",
-                    {"name": f"output_cell_{idx_cell}_body", "pos": _fmt([_m(gx), _m(gy), _m(2.0)])},
+                    {"name": f"output_cell_{idx_cell}_body", "pos": _fmt([_m(gx), _m(gy), _m(1.8)])},
                 )
                 ET.SubElement(
                     cell_b,
@@ -869,18 +1008,21 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
                 )
         elif st_name == "ocv_triage_station":
             # Animated spring-loaded pogo-pin OCV/ACIR measurement probe head
+            _add_box(st_body, "ocv_column", (0, 37, 25), (18, 12, 50), STEEL)
+            _add_box(st_body, "ocv_contact", (0, 0, 0), (25, 25, 2 * CONTACT_HEIGHT), GRAPHITE)
             probe_b = ET.SubElement(
                 st_body,
                 "body",
-                {"name": "ocv_probe_head_body", "pos": _fmt([0.0, _m(28.0), _m(42.0)])},
+                {"name": "ocv_probe_head_body", "pos": _fmt([0.0, _m(28.0), _m(PROBE_HEIGHT)])},
             )
             ET.SubElement(
                 probe_b,
                 "joint",
                 {"name": "ocv_probe_z", "type": "slide", "axis": "0 0 1", "range": f"{-_m(36.0):.5f} 0"},
             )
+            ET.SubElement(probe_b, "joint", name="ocv_probe_y", type="slide", axis="0 1 0", range="0 .025")
             _add_box(probe_b, "ocv_probe_arm", (0.0, -14.0, 0.0), (14.0, 36.0, 10.0), "0.78 0.52 0.95 1.0")
-            _add_cyl(probe_b, "ocv_probe_pin", (0.0, -28.0, -8.0), 3.0, 14.0, "0.95 0.80 0.22 1.0")
+            _add_cyl(probe_b, "ocv_probe_pin", (0.0, -28.0, 7 - PROBE_DROP), 3.0, 14.0, "0.95 0.80 0.22 1.0")
         elif st.station_type == "consumable_tray":
             disk_rgba = (
                 "0.16 0.18 0.20 1.0"
@@ -893,16 +1035,20 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             )
             for gx in (-2, -1, 0, 1, 2):
                 for gy in (-1, 0, 1):
+                    _add_cyl(st_body, f"{st_name}_well_{gx}_{gy}", (gx * 26, gy * 26, 0), 10.5, 0.2, RUBBER)
                     _add_cyl(
                         st_body,
                         f"{st_name}_disk_{gx}_{gy}",
-                        (gx * 26.0, gy * 26.0, 1.5),
+                        (gx * 26.0, gy * 26.0, 1.0),
                         8.5,
                         2.0,
                         disk_rgba,
                     )
 
-    # Overhead Vision QC Camera housing (mounted above assembly jig on slim rear bracket)
+
+def _build_vision_mount(worldbody: ET.Element, layout: LayoutConfig) -> None:
+    cam = layout.vision_camera
+    vx, vy, vz = cam.position_mm
     _add_box(
         worldbody,
         "vision_camera_housing",
@@ -921,7 +1067,72 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
         rgba="0.08 0.08 0.10 1.0",
     )
 
-    # --- 5. Two Dobot MG400 4-Axis Arms ---
+    # Rear-wall cantilever and vertical drop to the top of the camera.
+    d = layout.glovebox.depth_mm
+    span = d - vy
+    _add_box(worldbody, "vision_mount", (vx, d - 8, vz + 83), (75, 16, 80), GRAPHITE)
+    _add_box(
+        worldbody,
+        "vision_rail",
+        (vx, vy + span / 2, vz + 83),
+        (30, span, 30),
+        STEEL,
+        MASK_ENV,
+        MASK_ARM1 | MASK_ARM2,
+    )
+    _add_box(worldbody, "vision_drop", (vx, vy, vz + 51), (24, 26, 68), GRAPHITE, MASK_ENV, MASK_ARM1 | MASK_ARM2)
+    _add_cyl(worldbody, "vision_lens_ring", (vx, vy, vz - 24), 15, 3, CYAN)
+
+    _add_box(worldbody, "vision_cable", (vx, vy + span / 2, vz + 99), (8, span, 6), RUBBER)
+    for i in range(3):
+        _add_box(
+            worldbody, f"vision_clamp_{i}", (vx, vy + span * (0.12 + 0.36 * i), vz + 85), (34, 10, 36), GRAPHITE
+        )
+    _add_box(worldbody, "vision_led", (vx, vy - 23, vz + 7), (16, 2, 3), CYAN)
+
+
+def build_mujoco_xml(layout: LayoutConfig) -> str:
+    """Construct complete MJCF XML string for the ODACell v2 Argon glovebox digital twin."""
+
+    mujoco_el = ET.Element("mujoco", {"model": layout.name})
+    ET.SubElement(
+        mujoco_el,
+        "compiler",
+        {"angle": "degree", "coordinate": "local", "inertiafromgeom": "true"},
+    )
+    ET.SubElement(
+        mujoco_el,
+        "option",
+        {"gravity": "0 0 -9.81", "timestep": "0.002"},
+    )
+
+    visual = ET.SubElement(mujoco_el, "visual")
+    ET.SubElement(visual, "global", offwidth="1920", offheight="1200")
+    ET.SubElement(visual, "quality", shadowsize="4096", offsamples="4")
+    ET.SubElement(visual, "map", znear="0.001")
+    ET.SubElement(
+        visual, "headlight", diffuse="0.32 0.32 0.34", ambient="0.36 0.37 0.4", specular="0.16 0.16 0.16"
+    )
+    asset = ET.SubElement(mujoco_el, "asset")
+    ET.SubElement(
+        asset,
+        "texture",
+        type="skybox",
+        builtin="gradient",
+        width="256",
+        height="256",
+        rgb1="0.36 0.43 0.53",
+        rgb2="0.85 0.88 0.92",
+    )
+
+    worldbody = ET.SubElement(mujoco_el, "worldbody")
+
+    _build_enclosure(worldbody, layout)
+    _build_liquid_handler(worldbody, layout)
+    _build_crimper(worldbody, layout)
+    _build_stations(worldbody, layout)
+    _build_vision_mount(worldbody, layout)
+
     if "stacker_arm" in layout.robots:
         _build_dobot_mg400(
             worldbody,
@@ -941,14 +1152,19 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
             accent_rgba="0.92 0.45 0.16 1.0",  # Orange accent for Crimper/QC Arm #2
         )
 
-    # --- 6. Dynamic In-Flight Coin Cells & Carried Component (for Live 3D Animation) ---
+    # Dynamic in-flight coin cells and the component carried by the nozzle
     # Each has 3 world-frame slide joints (x, y, z) and contype=0/conaffinity=0 (visual only)
     for dyn_name, radius_mm, height_mm, rgba in [
-        ("active_cell_stacker", 10.5, 3.6, "0.90 0.82 0.28 1.0"),   # gold-tinted active CR2032 in Arm #1 / OT-2
-        ("active_cell_crimper", 10.5, 3.4, "0.86 0.90 0.96 1.0"),   # silver CR2032 in Arm #2 / Crimper / OCV
-        ("arm1_carried_part", 8.5, 1.4, "0.18 0.82 0.72 1.0"),      # teal component disk held by Arm #1 nozzle
+        ("active_cell_stacker", 10.5, 3.6, "0.90 0.82 0.28 1.0"),  # gold-tinted active CR2032 in Arm #1 / OT-2
+        (
+            "active_cell_crimper",
+            10.5,
+            TRANSFER_CELL_HEIGHT,
+            "0.86 0.90 0.96 1.0",
+        ),  # silver CR2032 in Arm #2 / Crimper / OCV
+        ("arm1_carried_part", 8.5, 1.4, "0.18 0.82 0.72 1.0"),  # teal component disk held by Arm #1 nozzle
     ]:
-        dyn_b = ET.SubElement(worldbody, "body", {"name": f"{dyn_name}_body", "pos": "0 0 -0.1"})
+        dyn_b = ET.SubElement(worldbody, "body", {"name": f"{dyn_name}_body", "pos": "0.1 0.1 -0.01"})
         for axis_name, axis_vec in [("x", "1 0 0"), ("y", "0 1 0"), ("z", "0 0 1")]:
             ET.SubElement(
                 dyn_b,
@@ -961,6 +1177,13 @@ def build_mujoco_xml(layout: LayoutConfig) -> str:
                 },
             )
         _add_cyl(dyn_b, f"{dyn_name}_geom", (0.0, 0.0, 0.0), radius_mm, height_mm, rgba)
+
+    # Exclude added robot trim from inertia calculations on the moving links.
+    for body in worldbody.iter("body"):
+        if body.get("name", "").startswith(("stacker_arm_", "crimper_arm_")):
+            for geom in body.findall("geom"):
+                if geom.get("contype") == "0" and not geom.get("name").endswith(("_shoulder_cap", "_elbow_cap")):
+                    geom.set("mass", "0")
 
     ET.indent(mujoco_el, space="  ")
     return ET.tostring(mujoco_el, encoding="unicode")

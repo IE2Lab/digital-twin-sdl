@@ -20,7 +20,6 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import mujoco
 import mujoco.viewer
@@ -31,14 +30,27 @@ from odacell_twin.hal import ActivitySpan
 from odacell_twin.kinematics import dobots_to_mujoco_qpos, mg400_ik_mm
 from odacell_twin.layout_validator import validate_layout_and_kinematics
 from odacell_twin.models import LayoutConfig
-from odacell_twin.mujoco_scene import MM_TO_M, compile_mujoco_model
+from odacell_twin.mujoco_scene import (
+    CARRIER_SLOTS,
+    CONTACT_HEIGHT,
+    MM_TO_M,
+    OT2_GANTRY_OFFSET,
+    OT2_TIP_DROP,
+    OT2_ZERO,
+    PISTON_HEIGHT,
+    PROBE_DROP,
+    PROBE_HEIGHT,
+    RAM_CLEARANCE,
+    TRANSFER_CELL_HEIGHT,
+    compile_mujoco_model,
+)
+from odacell_twin.rendering import render_frames
 from odacell_twin.workflow_sim import WorkflowSimulationResult, run_workflow_simulation
 
 # Local OT-2 deck slot coordinates relative to OT-2 gantry zero (Slot 1 front-left = (0, 0))
 OT2_SLOT_XY_MM: dict[str, tuple[float, float]] = {
     "li_tips": (0.0, 0.0),
     "na_tips": (145.0, 0.0),
-    "dosing_nest": (290.0, 55.0),
     "li_stocks": (0.0, 105.0),
     "na_stocks": (145.0, 105.0),
     "solvents": (290.0, 105.0),
@@ -85,6 +97,10 @@ class WorkflowAnimator:
         self.wf = wf_result
         self.model, self.data, _ = compile_mujoco_model(layout)
 
+        # The static inspection stack is replaced by the moving workpiece in playback.
+        for name in ("jig_cr2032_case", "jig_cathode_lfp", "jig_separator", "jig_anode_disk"):
+            self.model.geom(name).rgba[3] = 0
+
         # Cache joint qpos indices for O(1) per-frame updates
         self._jidx: dict[str, int] = {}
         for jid in range(self.model.njnt):
@@ -110,7 +126,11 @@ class WorkflowAnimator:
             )
             for rname in robots:
                 arm = layout.robots[rname]
-                ik_t = mg400_ik_mm(arm, st.position_mm)
+                # A suction pickup touches the top of the stock or case, not the deck.
+                x, y, z = st.position_mm
+                if rname == "stacker_arm":
+                    z += 2.0 if st.station_type == "consumable_tray" else 3.6
+                ik_t = mg400_ik_mm(arm, (x, y, z))
                 ik_a = mg400_ik_mm(arm, st.approach_position_mm())
                 if ik_t.reachable and ik_t.joints_deg:
                     self._ik_target[(rname, sname)] = ik_t.joints_deg
@@ -134,7 +154,7 @@ class WorkflowAnimator:
 
         # Precompute completion timestamps of passed output placements
         self._output_done_times = sorted(
-            sp.end_s
+            sp.start_s + 0.88 * sp.duration_s
             for sp in self._spans_by_res.get("crimper_arm", [])
             if sp.task.startswith("place_output:")
         )
@@ -166,10 +186,17 @@ class WorkflowAnimator:
             self._set_joint(f"{arm_name}_{suffix}", v)
 
     def _set_dyn_body_mm(self, name: str, x_mm: float, y_mm: float, z_mm: float) -> None:
-        # Dynamic bodies start at body pos (0, 0, -0.1 m) -> offset z by +100 mm
-        self._set_joint(f"{name}_x", x_mm * MM_TO_M)
-        self._set_joint(f"{name}_y", y_mm * MM_TO_M)
-        self._set_joint(f"{name}_z", (z_mm + 100.0) * MM_TO_M)
+        origin = self.model.body(f"{name}_body").pos
+        for axis, coord, offset in zip("xyz", (x_mm, y_mm, z_mm), origin):
+            self._set_joint(f"{name}_{axis}", coord * MM_TO_M - offset)
+
+    def _standby_pose(self, arm_name, previous, t_s):
+        """Retract continuously from the last approach, including short inspection pauses."""
+        home = self._safe_home[arm_name]
+        if previous is None:
+            return home
+        last = self._ik_approach.get((arm_name, previous.place_station), home)
+        return _lerp_tuple(last, home, (t_s - previous.end_s) / 1.2)
 
     def _eval_arm_span(
         self, arm_name: str, sp: ActivitySpan, t_s: float
@@ -178,11 +205,11 @@ class WorkflowAnimator:
         u = (t_s - sp.start_s) / max(sp.duration_s, 1e-6)
         u = max(0.0, min(1.0, u))
 
-        from_st = sp.from_pose or sp.pick_station or "assembly_vision_jig"
         pick_st = sp.pick_station or "assembly_vision_jig"
         place_st = sp.place_station or "assembly_vision_jig"
 
-        q_start = self._ik_approach.get((arm_name, from_st), self._safe_home[arm_name])
+        _, previous = self._find_span(arm_name, sp.start_s)
+        q_start = self._standby_pose(arm_name, previous, sp.start_s)
         q_pick_app = self._ik_approach.get((arm_name, pick_st), self._safe_home[arm_name])
         q_pick = self._ik_target.get((arm_name, pick_st), q_pick_app)
         q_place_app = self._ik_approach.get((arm_name, place_st), self._safe_home[arm_name])
@@ -237,17 +264,26 @@ class WorkflowAnimator:
             else:
                 xy = p1
                 plunge_u = (local_u - 0.65) / 0.35
-                z_mm = -175.0 * math.sin(math.pi * plunge_u)
+                # Stop at the cap or mixing well rather than penetrating the rack.
+                slot_height = 30 if p1 == mix_slot else 63
+                lh = self.layout.liquid_handler
+                travel = lh.size_mm[2] - OT2_GANTRY_OFFSET - OT2_TIP_DROP - lh.deck_z_mm - slot_height
+                z_mm = -travel * math.sin(math.pi * plunge_u)
             return (xy[0], xy[1], z_mm, sp.task)
 
         if sp.task.startswith("dose_"):
-            nest_xy = OT2_SLOT_XY_MM["dosing_nest"]
+            lh = self.layout.liquid_handler
+            nx, ny, nz = self.layout.stations["ot2_dosing_nest"].position_mm
+            bx, by, bz = lh.origin_mm
+            nest_xy = nx - bx - OT2_ZERO[0], ny - by - OT2_ZERO[1]
+            # Leave 5 mm for the open case and dispensing clearance.
+            travel = bz + lh.size_mm[2] - OT2_GANTRY_OFFSET - OT2_TIP_DROP - nz - 5
             if u < 0.25:
                 xy = _lerp_tuple(mix_slot, nest_xy, u / 0.25)
                 z_mm = 0.0
             elif u < 0.75:
                 xy = nest_xy
-                z_mm = -195.0 * math.sin(math.pi * ((u - 0.25) / 0.50))
+                z_mm = -travel * math.sin(math.pi * ((u - 0.25) / 0.50))
             else:
                 xy = _lerp_tuple(nest_xy, mix_slot, (u - 0.75) / 0.25)
                 z_mm = 0.0
@@ -271,7 +307,7 @@ class WorkflowAnimator:
             q1, arm1_carrying = self._eval_arm_span("stacker_arm", arm1_sp, t_s)
             arm1_lbl = arm1_sp.task
         else:
-            q1 = self._safe_home["stacker_arm"]
+            q1 = self._standby_pose("stacker_arm", arm1_prev, t_s)
             arm1_lbl = "Standby"
         self._set_arm_deg("stacker_arm", q1)
 
@@ -282,7 +318,7 @@ class WorkflowAnimator:
             q2, arm2_carrying = self._eval_arm_span("crimper_arm", arm2_sp, t_s)
             arm2_lbl = arm2_sp.task
         else:
-            q2 = self._safe_home["crimper_arm"]
+            q2 = self._standby_pose("crimper_arm", arm2_prev, t_s)
             arm2_lbl = "Standby"
         self._set_arm_deg("crimper_arm", q2)
 
@@ -290,12 +326,8 @@ class WorkflowAnimator:
         crimp_sp, _ = self._find_span("crimper", t_s)
         if crimp_sp is not None:
             u = (t_s - crimp_sp.start_s) / max(crimp_sp.duration_s, 1e-6)
-            if u < 0.25:
-                ram_mm = -104.0 * _smoothstep(u / 0.25)
-            elif u < 0.75:
-                ram_mm = -104.0
-            else:
-                ram_mm = -104.0 * (1.0 - _smoothstep((u - 0.75) / 0.25))
+            stroke = RAM_CLEARANCE - PISTON_HEIGHT - TRANSFER_CELL_HEIGHT
+            ram_mm = -stroke * _smoothstep(min(u, 1 - u) / 0.25)
             crimp_lbl = crimp_sp.task
         else:
             ram_mm = 0.0
@@ -306,10 +338,14 @@ class WorkflowAnimator:
         ocv_sp, _ = self._find_span("ocv_triage", t_s)
         if ocv_sp is not None:
             u = (t_s - ocv_sp.start_s) / max(ocv_sp.duration_s, 1e-6)
-            probe_mm = -28.0 * math.sin(math.pi * max(0.0, min(1.0, u)))
+            stroke = PROBE_HEIGHT - PROBE_DROP - TRANSFER_CELL_HEIGHT - CONTACT_HEIGHT
+            probe_mm = -stroke * math.sin(math.pi * max(0.0, min(1.0, u)))
         else:
             probe_mm = 0.0
         self._set_joint("ocv_probe_z", probe_mm * MM_TO_M)
+        # Slide the probe out of the gripper's path between measurements.
+        retract = max(0.0, 1.0 + probe_mm / 8.0)
+        self._set_joint("ocv_probe_y", 0.025 * retract)
 
         # Forward kinematics once to read exact live TCP positions for attached coin cells
         mujoco.mj_forward(self.model, self.data)
@@ -322,43 +358,48 @@ class WorkflowAnimator:
         die_pos = self.layout.stations["crimper_die"].position_mm
         ocv_pos = self.layout.stations["ocv_triage_station"].position_mm
 
-        hidden = (0.0, 0.0, -300.0)
-        part_pos = hidden
-        cell1_pos = (jig_pos[0], jig_pos[1], jig_pos[2] + 3.0)
+        hidden = (100.0, 100.0, -10.0)
+        part_pos = cell1_pos = cell2_pos = hidden
 
-        if arm1_sp is not None:
-            if arm1_sp.task.startswith(("to_dose", "from_dose")) and arm1_carrying:
-                cell1_pos = (float(arm1_tcp_mm[0]), float(arm1_tcp_mm[1]), float(arm1_tcp_mm[2]) - 2.0)
-            elif arm1_sp.task.startswith("place_") and arm1_carrying:
-                part_pos = (float(arm1_tcp_mm[0]), float(arm1_tcp_mm[1]), float(arm1_tcp_mm[2]) - 1.5)
-                if arm1_sp.task.startswith("place_case_cathode"):
-                    cell1_pos = hidden
-        elif ot2_sp is not None and ot2_sp.task.startswith("dose_"):
-            cell1_pos = (nest_pos[0], nest_pos[1], nest_pos[2] + 3.0)
-        elif arm1_prev is not None and arm1_prev.task.startswith("to_dose"):
-            cell1_pos = (nest_pos[0], nest_pos[1], nest_pos[2] + 3.0)
+        # Remember the last release through idle periods and the approach to the next pick.
+        # Both the nozzle and the workpiece meet at the top surface of the disk.
+        def released(active, previous):
+            if active and t_s >= active.start_s + 0.88 * active.duration_s:
+                return active
+            return previous
 
-        # 7. Dynamic In-Flight Coin Cell #2 (Crimper / OCV / Output Pipeline)
-        cell2_pos = hidden
-        if arm2_sp is not None and arm2_carrying:
-            cell2_pos = (float(arm2_tcp_mm[0]), float(arm2_tcp_mm[1]), float(arm2_tcp_mm[2]) - 2.0)
-        elif crimp_sp is not None:
-            cell2_pos = (die_pos[0], die_pos[1], die_pos[2] + 2.0)
-        elif ocv_sp is not None:
-            cell2_pos = (ocv_pos[0], ocv_pos[1], ocv_pos[2] + 2.0)
-        elif arm2_prev is not None and arm2_prev.task.startswith("load_crimper"):
-            cell2_pos = (die_pos[0], die_pos[1], die_pos[2] + 2.0)
-        elif arm2_prev is not None and arm2_prev.task.startswith("to_ocv"):
-            cell2_pos = (ocv_pos[0], ocv_pos[1], ocv_pos[2] + 2.0)
+        stack = released(arm1_sp, arm1_prev)
+        transfer = released(arm2_sp, arm2_prev)
+        if stack and stack.place_station == "ot2_dosing_nest":
+            cell1_pos = (*nest_pos[:2], nest_pos[2] + 1.8)
+        elif stack and stack.place_station == "assembly_vision_jig":
+            already_picked = (transfer and transfer.cell_id == stack.cell_id) or (
+                arm2_carrying and arm2_sp.cell_id == stack.cell_id
+            )
+            if not already_picked:
+                cell1_pos = (*jig_pos[:2], jig_pos[2] + 1.8)
+        if arm1_carrying:
+            if arm1_sp.task.startswith(("place_", "retry_")):
+                part_pos = (*arm1_tcp_mm[:2], arm1_tcp_mm[2] - 0.7)
+            else:
+                cell1_pos = (*arm1_tcp_mm[:2], arm1_tcp_mm[2] - 1.8)
+
+        half_height = TRANSFER_CELL_HEIGHT / 2
+        if arm2_carrying:
+            cell2_pos = (*arm2_tcp_mm[:2], arm2_tcp_mm[2] + half_height)
+        elif transfer and transfer.place_station == "crimper_die":
+            cell2_pos = (*die_pos[:2], die_pos[2] + half_height)
+        elif transfer and transfer.place_station == "ocv_triage_station":
+            cell2_pos = (*ocv_pos[:2], ocv_pos[2] + half_height + CONTACT_HEIGHT)
 
         self._set_dyn_body_mm("active_cell_stacker", *cell1_pos)
         self._set_dyn_body_mm("active_cell_crimper", *cell2_pos)
         self._set_dyn_body_mm("arm1_carried_part", *part_pos)
 
-        # 8. Progressive Output Carrier Population (shows finished CR2032 cells accumulating live)
+        # 7. Progressive Output Carrier Population (shows finished CR2032 cells accumulating live)
         completed = bisect.bisect_right(self._output_done_times, t_s)
-        for i in range(24):
-            z_off = 0.0 if i < completed else -35.0
+        for i in range(CARRIER_SLOTS):
+            z_off = 0.0 if i < completed else -15.0
             self._set_joint(f"output_cell_{i}_z", z_off * MM_TO_M)
 
         mujoco.mj_forward(self.model, self.data)
@@ -415,116 +456,6 @@ def _overlay_hud_banner(img: Image.Image, hud: FrameHUD, layout_name: str, speed
     draw.text((164, 10), line1, fill=(241, 245, 249))
     draw.text((164, 30), line2, fill=(148, 163, 184))
     return canvas
-
-
-def _render_frame_fallback_matplotlib(
-    model: mujoco.MjModel,
-    data: mujoco.MjData,
-    layout: LayoutConfig,
-    width: int,
-    height: int,
-    camera: str,
-) -> Image.Image:
-    """Fast depth-sorted MjData 3D frame renderer for headless/sandboxed video export."""
-    import io
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-
-    def _box_faces(center: np.ndarray, rot: np.ndarray, half_size: np.ndarray) -> list[np.ndarray]:
-        sx, sy, sz = half_size
-        corners = np.array(
-            [
-                [-sx, -sy, -sz], [sx, -sy, -sz], [sx, sy, -sz], [-sx, sy, -sz],
-                [-sx, -sy, sz],  [sx, -sy, sz],  [sx, sy, sz],  [-sx, sy, sz],
-            ]
-        )
-        c = (corners @ rot.T) + center
-        idx = [
-            [0, 1, 2, 3], [4, 5, 6, 7],
-            [0, 1, 5, 4], [2, 3, 7, 6],
-            [1, 2, 6, 5], [0, 3, 7, 4],
-        ]
-        return [c[f] for f in idx]
-
-    dpi = 100
-    fig = plt.figure(figsize=(width / dpi, height / dpi), dpi=dpi)
-    ax = fig.add_subplot(111, projection="3d")
-    gb = layout.glovebox
-
-    # Glovebox wireframe outline
-    fx = [0, gb.width_mm, gb.width_mm, 0, 0]
-    fy = [0, 0, gb.depth_mm, gb.depth_mm, 0]
-    ax.plot(fx, fy, [0] * 5, color="#374151", lw=1.4)
-    ax.plot(fx, fy, [gb.height_mm] * 5, color="#cbd5e1", lw=0.7, ls="--")
-
-    elev, azim = (26, -62) if camera != "handoff_closeup" else (24, -76)
-    az = np.radians(azim)
-    cam_dir = np.array([np.cos(az), np.sin(az), 0.3])
-    geom_order = sorted(
-        range(model.ngeom),
-        key=lambda g: float(np.dot(data.geom_xpos[g], cam_dir)),
-    )
-
-    for gid in geom_order:
-        gname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
-        rgba = model.geom_rgba[gid]
-        pos = data.geom_xpos[gid] * 1000.0
-        if (
-            pos[2] < -10.0
-            or rgba[3] < 0.12
-            or "wall_front_collider" in gname
-            or "glovebox_floor" in gname
-            or "gb_wall_" in gname
-            or "_disk_" in gname  # keep animated export fast & crisp
-        ):
-            continue
-        rot = data.geom_xmat[gid].reshape(3, 3)
-        gtype = model.geom_type[gid]
-        size = model.geom_size[gid] * 1000.0
-        if gtype == mujoco.mjtGeom.mjGEOM_BOX:
-            faces = _box_faces(pos, rot, size)
-            poly = Poly3DCollection(
-                faces,
-                facecolors=(rgba[0], rgba[1], rgba[2], min(0.92, float(rgba[3]))),
-                edgecolors=(0.15, 0.18, 0.22, 0.35),
-                linewidths=0.35,
-            )
-            ax.add_collection3d(poly)
-        elif gtype == mujoco.mjtGeom.mjGEOM_CYLINDER:
-            faces = _box_faces(pos, rot, np.array([size[0], size[0], size[1]]))
-            poly = Poly3DCollection(
-                faces,
-                facecolors=(rgba[0], rgba[1], rgba[2], min(0.96, float(rgba[3]))),
-                edgecolors=(0.12, 0.14, 0.18, 0.35),
-                linewidths=0.3,
-            )
-            ax.add_collection3d(poly)
-
-    ax.view_init(elev=elev, azim=azim)
-    if camera == "handoff_closeup":
-        ax.set_xlim(520, 1960)
-        ax.set_ylim(60, 860)
-        ax.set_zlim(0, 560)
-        ax.set_box_aspect((1440, 800, 560))
-    else:
-        ax.set_xlim(-40, gb.width_mm + 240)
-        ax.set_ylim(-40, gb.depth_mm + 60)
-        ax.set_zlim(0, gb.height_mm + 40)
-        ax.set_box_aspect((gb.width_mm + 280, gb.depth_mm + 100, gb.height_mm + 40))
-    ax.set_xlabel("X (mm)", fontsize=8)
-    ax.set_ylabel("Y (mm)", fontsize=8)
-    ax.set_zlabel("Z (mm)", fontsize=8)
-    ax.tick_params(labelsize=7)
-    fig.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.04)
-
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi)
-    plt.close(fig)
-    buf.seek(0)
-    return Image.open(buf).convert("RGB")
 
 
 def prepare_animator(
@@ -637,6 +568,7 @@ def export_animation(
     camera: str = "iso_overview",
     width: int = 960,
     height: int = 560,
+    backend: str = "auto",
 ) -> str:
     """Export an animated GIF (or MP4 when ffmpeg is available) with a live HUD banner."""
     out = Path(output_path)
@@ -647,30 +579,14 @@ def export_animation(
     n_frames = max(2, int(round(video_len_s * fps)))
     timestamps = np.linspace(start_s, end_s, n_frames)
 
-    frames: list[Image.Image] = []
+    huds = {}
 
-    # Try native MuJoCo OpenGL Renderer first; seamlessly fall back to MjData 3D renderer if headless
-    renderer = None
-    try:
-        renderer = mujoco.Renderer(animator.model, height=height, width=width)
-    except Exception:
-        renderer = None
+    def update(index):
+        huds[index] = animator.apply_time(float(timestamps[index]))
 
-    try:
-        for t_s in timestamps:
-            hud = animator.apply_time(float(t_s))
-            if renderer is not None:
-                renderer.update_scene(animator.data, camera=camera)
-                rgb = renderer.render()
-                raw_img = Image.fromarray(rgb)
-            else:
-                raw_img = _render_frame_fallback_matplotlib(
-                    animator.model, animator.data, animator.layout, width, height, camera
-                )
-            frames.append(_overlay_hud_banner(raw_img, hud, animator.layout.name, speed_x))
-    finally:
-        if renderer is not None:
-            renderer.close()
+    frames = render_frames(animator.model, animator.data, [camera] * n_frames, width, height, backend, update)
+    for index, frame in enumerate(frames):
+        frames[index] = _overlay_hud_banner(frame, huds[index], animator.layout.name, speed_x)
 
     suffix = out.suffix.lower()
     if suffix == ".mp4" and shutil.which("ffmpeg"):

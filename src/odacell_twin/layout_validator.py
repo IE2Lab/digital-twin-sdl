@@ -17,7 +17,7 @@ from typing import Any
 
 import mujoco
 import numpy as np
-from PIL import Image
+
 
 from odacell_twin.kinematics import (
     compute_trapezoidal_move_time_s,
@@ -26,7 +26,8 @@ from odacell_twin.kinematics import (
     mg400_ik_mm,
 )
 from odacell_twin.models import LayoutConfig
-from odacell_twin.mujoco_scene import compile_mujoco_model
+from odacell_twin.mujoco_scene import CARRIER_SLOTS, compile_mujoco_model
+from odacell_twin.rendering import render_frames
 
 
 @dataclass
@@ -389,171 +390,34 @@ def validate_layout_and_kinematics(
     )
 
 
-def _render_fallback_3d_from_mjdata(
-    model: mujoco.MjModel,
-    data: mujoco.MjData,
-    layout: LayoutConfig,
-    out: Path,
-) -> dict[str, str]:
-    """Headless 3D fallback renderer projecting exact MuJoCo MjData geom poses via Matplotlib."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-
-    def _box_faces(center: np.ndarray, rot: np.ndarray, half_size: np.ndarray) -> list[np.ndarray]:
-        sx, sy, sz = half_size
-        corners_local = np.array(
-            [
-                [-sx, -sy, -sz], [sx, -sy, -sz], [sx, sy, -sz], [-sx, sy, -sz],
-                [-sx, -sy, sz],  [sx, -sy, sz],  [sx, sy, sz],  [-sx, sy, sz],
-            ]
-        )
-        c = (corners_local @ rot.T) + center
-        idx = [
-            [0, 1, 2, 3], [4, 5, 6, 7],
-            [0, 1, 5, 4], [2, 3, 7, 6],
-            [1, 2, 6, 5], [0, 3, 7, 4],
-        ]
-        return [c[f] for f in idx]
-
-    def _draw_scene(ax, elev: float, azim: float, title: str, zoom_center_mm=None, zoom_span_mm=None):
-        gb = layout.glovebox
-        # Draw subtle glovebox floor outline at z=0 (avoids Matplotlib 3D z-sorting occlusion)
-        fx = [0, gb.width_mm, gb.width_mm, 0, 0]
-        fy = [0, 0, gb.depth_mm, gb.depth_mm, 0]
-        ax.plot(fx, fy, [0] * 5, color="#374151", lw=1.6, zorder=1)
-        ax.plot(fx, fy, [gb.height_mm] * 5, color="#9ca3af", lw=0.8, ls="--", zorder=1)
-        for cx_w, cy_w in [(0, 0), (gb.width_mm, 0), (gb.width_mm, gb.depth_mm), (0, gb.depth_mm)]:
-            ax.plot([cx_w, cx_w], [cy_w, cy_w], [0, gb.height_mm], color="#9ca3af", lw=0.8, ls="--", zorder=1)
-
-        # Sort geoms back-to-front by camera depth proxy so Matplotlib 3D renders cleanly
-        az = np.radians(azim)
-        cam_dir = np.array([np.cos(az), np.sin(az), 0.3])
-        geom_order = sorted(
-            range(model.ngeom),
-            key=lambda g: float(np.dot(data.geom_xpos[g], cam_dir)),
-        )
-        for gid in geom_order:
-            gname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
-            rgba = model.geom_rgba[gid]
-            if (
-                rgba[3] < 0.12
-                or "wall_front_collider" in gname
-                or "glovebox_floor" in gname
-                or "gb_wall_" in gname
-            ):
-                continue
-            pos = data.geom_xpos[gid] * 1000.0
-            rot = data.geom_xmat[gid].reshape(3, 3)
-            gtype = model.geom_type[gid]
-            size = model.geom_size[gid] * 1000.0
-
-            if gtype == mujoco.mjtGeom.mjGEOM_BOX:
-                face_rgba = (rgba[0], rgba[1], rgba[2], min(0.92, float(rgba[3])))
-                faces = _box_faces(pos, rot, size)
-                poly = Poly3DCollection(
-                    faces,
-                    facecolors=face_rgba,
-                    edgecolors=(0.15, 0.18, 0.22, 0.40),
-                    linewidths=0.45,
-                )
-                ax.add_collection3d(poly)
-            elif gtype == mujoco.mjtGeom.mjGEOM_CYLINDER:
-                r_mm, half_h = size[0], size[1]
-                faces = _box_faces(pos, rot, np.array([r_mm, r_mm, half_h]))
-                poly = Poly3DCollection(
-                    faces,
-                    facecolors=(rgba[0], rgba[1], rgba[2], min(0.95, float(rgba[3]))),
-                    edgecolors=(0.15, 0.18, 0.22, 0.35),
-                    linewidths=0.35,
-                )
-                ax.add_collection3d(poly)
-
-        ax.view_init(elev=elev, azim=azim)
-        if zoom_center_mm is not None and zoom_span_mm is not None:
-            cx, cy, cz = zoom_center_mm
-            sp = zoom_span_mm
-            ax.set_xlim(cx - sp, cx + sp)
-            ax.set_ylim(cy - sp, cy + sp)
-            ax.set_zlim(max(0, cz - sp * 0.5), cz + sp * 1.1)
-        else:
-            ax.set_xlim(-50, gb.width_mm + 260)
-            ax.set_ylim(-50, gb.depth_mm + 80)
-            ax.set_zlim(0, gb.height_mm + 50)
-            ax.set_box_aspect((gb.width_mm + 310, gb.depth_mm + 130, gb.height_mm + 50))
-        ax.set_xlabel("X (mm)")
-        ax.set_ylabel("Y (mm)")
-        ax.set_zlabel("Z (mm)")
-        ax.set_title(title, fontsize=11, fontweight="bold")
-
-    views = {
-        "iso_overview": (26, -62, f"{layout.name} — 3D Isometric Overview (MuJoCo MjData)", None, None),
-        "handoff_closeup": (
-            24,
-            -75,
-            f"{layout.name} — OT-2 / Dobot #1 / Jig / Dobot #2 / Crimper Corridor",
-            (1220.0, 460.0, 210.0),
-            620.0,
-        ),
-        "vision_qc_cam": (
-            88,
-            -90,
-            f"{layout.name} — Overhead Vision QC Camera View (Assembly Jig)",
-            (1220.0, 380.0, 95.0),
-            95.0,
-        ),
-    }
-    rendered: dict[str, str] = {}
-    for cam_name, (elev, azim, title, zc, zsp) in views.items():
-        fig = plt.figure(figsize=(11.5, 7.0), dpi=150)
-        ax = fig.add_subplot(111, projection="3d")
-        _draw_scene(ax, elev=elev, azim=azim, title=title, zoom_center_mm=zc, zoom_span_mm=zsp)
-        img_path = out / f"{layout.name}_{cam_name}.png"
-        fig.tight_layout()
-        fig.savefig(img_path, dpi=150)
-        plt.close(fig)
-        rendered[cam_name] = str(img_path)
-    return rendered
-
-
 def render_layout_views(
     layout: LayoutConfig,
     output_dir: str | Path,
-    width: int = 1200,
-    height: int = 750,
+    width: int = 1600,
+    height: int = 1000,
+    backend: str = "auto",
 ) -> dict[str, str]:
     """Render multi-angle 3D MuJoCo PNGs (with automatic headless MjData 3D fallback)."""
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     model, data, _ = compile_mujoco_model(layout)
 
-    # Pose Arm #1 over OT-2 Slot 3 dosing nest and Arm #2 approaching crimper die for vivid inspection
-    arm1 = layout.robots["stacker_arm"]
-    arm2 = layout.robots["crimper_arm"]
-    ik1 = mg400_ik_mm(arm1, layout.stations["ot2_dosing_nest"].position_mm)
-    ik2 = mg400_ik_mm(arm2, layout.stations["crimper_die"].position_mm)
-    if ik1.reachable and ik1.joints_deg:
-        _set_arm_joints_deg(model, data, "stacker_arm", ik1.joints_deg)
-    if ik2.reachable and ik2.joints_deg:
-        _set_arm_joints_deg(model, data, "crimper_arm", ik2.joints_deg)
+    # Pose both tools above the deck, leaving the vision camera's field of view clear.
+    for robot, station in [("stacker_arm", "tray_anodes_na_li"), ("crimper_arm", "output_tray_finished")]:
+        ik = mg400_ik_mm(layout.robots[robot], layout.stations[station].approach_position_mm())
+        if ik.joints_deg:
+            _set_arm_joints_deg(model, data, robot, ik.joints_deg)
+    for i in range(6, CARRIER_SLOTS):
+        data.joint(f"output_cell_{i}_z").qpos[0] = -0.015
+    data.joint("ot2_x").qpos[0] = 0.145
+    data.joint("ot2_y").qpos[0] = 0.21
     mujoco.mj_forward(model, data)
 
     cameras = ["iso_overview", "top_down_layout", "handoff_closeup", "vision_qc_cam"]
-    rendered: dict[str, str] = {}
-
-    try:
-        renderer = mujoco.Renderer(model, height=height, width=width)
-        try:
-            for cam_name in cameras:
-                renderer.update_scene(data, camera=cam_name)
-                rgb = renderer.render()
-                img_path = out / f"{layout.name}_{cam_name}.png"
-                Image.fromarray(rgb).save(img_path)
-                rendered[cam_name] = str(img_path)
-        finally:
-            renderer.close()
-        return rendered
-    except Exception:
-        return _render_fallback_3d_from_mjdata(model, data, layout, out)
+    images = render_frames(model, data, cameras, width, height, backend)
+    rendered = {}
+    for name, image in zip(cameras, images):
+        path = out / f"{layout.name}_{name}.png"
+        image.save(path)
+        rendered[name] = str(path)
+    return rendered

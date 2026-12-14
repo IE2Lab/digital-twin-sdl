@@ -31,7 +31,7 @@ def cmd_validate_layout(args: argparse.Namespace) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     res = validate_layout_and_kinematics(layout, save_xml_path=out_dir / f"{layout.name}.xml")
     plan_png = plot_2d_workspace_reachability(layout, res, out_dir / f"{layout.name}_2d_plan.png")
-    rendered = render_layout_views(layout, out_dir) if args.render else {}
+    rendered = render_layout_views(layout, out_dir, backend=args.renderer) if args.render else {}
     print(json.dumps(res.to_summary_dict(), indent=2))
     print(f"\nSaved 2D workspace plan -> {plan_png}")
     if rendered:
@@ -62,7 +62,7 @@ def cmd_run_all(args: argparse.Namespace) -> None:
     primary_val = validate_layout_and_kinematics(
         primary_layout_cfg, save_xml_path=out_dir / f"{primary_layout_cfg.name}.xml"
     )
-    rendered = render_layout_views(primary_layout_cfg, out_dir)
+    rendered = render_layout_views(primary_layout_cfg, out_dir, backend=args.renderer)
     rendered["2d_plan_primary"] = plot_2d_workspace_reachability(
         primary_layout_cfg, primary_val, out_dir / f"{primary_layout_cfg.name}_2d_plan.png"
     )
@@ -140,6 +140,7 @@ def cmd_animate(args: argparse.Namespace) -> None:
             start_s=args.start_s,
             duration_s=args.duration_s if args.duration_s is not None else 180.0,
             camera=args.camera,
+            backend=args.renderer,
         )
         print(f"Exported animated 3D workflow -> {out_path}")
     else:
@@ -207,6 +208,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_anim.set_defaults(func=cmd_animate)
 
+    for command in (p_val, p_all, p_anim):
+        command.add_argument(
+            "--renderer",
+            choices=["auto", "blender", "mujoco", "cpu"],
+            default="auto",
+            help="Auto prefers Blender for stills and native MuJoCo for animation. CPU needs no OpenGL.",
+        )
     return parser
 
 

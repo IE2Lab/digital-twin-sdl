@@ -36,6 +36,29 @@ A coupled **Layer 1 (SimPy Workflow & Throughput)** + **Layer 3 (MuJoCo 3D Glove
 .venv/bin/pytest -v
 ```
 
+## Rendering the platform
+
+The four views in `outputs/` show the cutaway glovebox, top-down layout, handoff corridor and overhead QC camera. The camera starts below its lens so the housing stays out of the inspection image. The static scene shows six example finished cells. Playback fills the 48 positions from the simulated releases.
+
+`run-all`, `validate-layout --render` and `animate --export` accept `--renderer`.
+
+| Renderer | When to use it |
+| --- | --- |
+| `auto` (default) | Tries Blender for stills. Uses native MuJoCo for animation and when Blender is unavailable. Falls back to CPU ray casting if OpenGL cannot start. |
+| `blender` | Cycles lighting, contact shadows, bevels, equipment labels and material finishes. Install Blender separately (tested with 5.0.1) on PATH or in `/Applications/Blender.app`. Runs in a separate background process. |
+| `mujoco` | Fast OpenGL previews with the same geometry as the live viewer. |
+| `cpu` | Headless rendering of the MuJoCo solids with simpler lighting. Requires only the project dependencies. |
+
+To reproduce the detailed stills and the close-up animation, run
+
+```bash
+.venv/bin/python -m odacell_twin validate-layout --render --renderer blender
+.venv/bin/python -m odacell_twin animate --export outputs/odacell_animation.gif \
+  --renderer blender --camera handoff_closeup --speed 16 --fps 10 --duration-s 220
+```
+
+All renderers use MuJoCo poses in metres. The front and side walls are hidden for visibility and retain their collision masks. Equipment finishes, mounts, small hardware and labware are illustrative. Only collision-enabled geometry participates in route validation. Use the 2D plan and validation report for clearances.
+
 ## Documentation
 
 Full technical, scientific, and procurement documentation lives in [`docs/`](docs/index.md):
